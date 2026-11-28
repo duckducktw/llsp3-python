@@ -1,11 +1,95 @@
 # llsp3 ⇄ Python
 
+Bidirectional converter between LEGO SPIKE App projects (`.llsp3`) and SPIKE 3 MicroPython.
+Single-file, front-end only, zero dependencies, works offline.
+The UI is bilingual — click **中文 / EN** in the top-right corner.
+
+**[→ Open the converter](https://duckducktw.github.io/llsp3-python/)** · [中文說明](#中文說明)
+
+![Blocks → Python](docs/blocks-to-python.png)
+
+![Python → Blocks, English UI](docs/python-to-blocks-en.png)
+
+## Usage
+
+1. Open the page (or download `index.html` and double-click it)
+2. Drop a `.llsp3` (blocks project / Python project) or a plain `.py` — the direction is detected automatically
+3. Download the `.llsp3` and drag it into the SPIKE App; it opens in the matching editor
+
+## Directions
+
+| Input | Output |
+|---|---|
+| `type: word-blocks` (blocks project) | SPIKE 3 MicroPython source + a Python-mode `.llsp3` (`.py` download also available) |
+| `type: python` (Python project) or `.py` | Word Blocks + a blocks-mode `.llsp3` |
+
+![Python → Blocks](docs/python-to-blocks.png)
+
+## `.llsp3` format
+
+An `.llsp3` file is just a zip:
+
+| manifest `type` | Contents |
+|---|---|
+| `word-blocks` | `manifest.json` + `scratch.sb3` (a nested zip holding a Scratch 3 `project.json`) + `icon.svg` |
+| `python` | `manifest.json` + `projectbody.json` (`{"main": "<full source>"}`) + `icon.svg` |
+
+## Mapping (blocks → Python)
+
+| Word Blocks | Python (SPIKE 3 API) |
+|---|---|
+| Motor X turn for N degrees | `await motor.run_for_degrees(port.X, N, velocity)` |
+| Motor X go to position P | `await motor.run_to_relative_position(port.X, P, velocity, direction=...)` |
+| Motor X start at power N % | `motor.set_duty_cycle(port.X, N)` |
+| Set motor speed to N % | `_speeds[port.X] = N * 10` (no such API in Word Blocks — tracked by the converter) |
+| Reset degrees counted | `motor.reset_relative_position(port.X, 0)` |
+| Set movement motors | `motor_pair.pair(motor_pair.PAIR_1, port.A, port.B)` |
+| Start moving at left/right speed N / M | `motor_pair.move_tank(motor_pair.PAIR_1, N*10, M*10)` |
+| Reflected light / color is black | `color_sensor.reflection(port.C)` / `color_sensor.color(port.C) == color.BLACK` |
+| Wait N seconds / wait until | `await runloop.sleep_ms(N*1000)` / `while not cond: await runloop.sleep_ms(10)` |
+| Custom block | `async def name(...)`, called with `await name(...)` |
+
+Power % maps to open-loop duty cycle; speed % maps to closed-loop deg/s (% × 10) — the same
+semantics as Word Blocks.
+
+## Accuracy
+
+- **Round trip**: blocks → Python → blocks → Python is **line-for-line identical**
+  (tested on the `Convert From EV3-2` project: 278 blocks, 11 custom blocks).
+- Generated `.llsp3`: valid zip CRC, manifest key set identical to official products,
+  Python-mode source passes `ast.parse`.
+- Unsupported blocks/statements leave a `# ⚠ unsupported` comment in place and are listed in
+  the on-page reminder list — nothing is dropped silently.
+
+## Known limitations
+
+- "Move for X cm" needs wheel-circumference conversion; the default assumes a 56 mm wheel — adjust it yourself.
+- Reverse conversion only understands calls to the official SPIKE 3 API. Third-party modules / `import`s do not become blocks.
+- Reverse turns `while not …` into "repeat until" (the block version yields every iteration, so the original sleep is redundant).
+- Sound `.wav` and image `.svg` assets are not carried over.
+
+## Development
+
+Everything between `/*==CORE-START==*/` and `/*==CORE-END==*/` in `index.html` is the pure
+conversion core (no DOM access). Extract it and run it in Node:
+
+```js
+const core = html.split('/*==CORE-START==*/')[1].split('/*==CORE-END==*/')[0];
+const M = new Function(core + '; return {generate, readLlsp3, buildPythonLlsp3, buildBlocksLlsp3, Rev};')();
+```
+
+## License
+
+MIT
+
+---
+
+# 中文說明
+
 LEGO SPIKE App 的 `.llsp3` 專案 ⇄ SPIKE 3 MicroPython **雙向轉換器**。
-單一 HTML 檔、純前端、零依賴、可離線用：
+單一 HTML 檔、純前端、零依賴、可離線用。介面中英雙語——右上角 **中文 / EN** 切換。
 
 **[→ 線上使用](https://duckducktw.github.io/llsp3-python/)**
-
-![積木 → Python](docs/blocks-to-python.png)
 
 ## 用法
 
@@ -19,8 +103,6 @@ LEGO SPIKE App 的 `.llsp3` 專案 ⇄ SPIKE 3 MicroPython **雙向轉換器**�
 |---|---|
 | `type: word-blocks`（積木專案） | SPIKE 3 MicroPython 原始碼 ＋ Python 模式 `.llsp3`（可另存 `.py`） |
 | `type: python`（Python 專案）或 `.py` | Word Blocks 積木 ＋ 積木模式 `.llsp3` |
-
-![Python → 積木](docs/python-to-blocks.png)
 
 ## `.llsp3` 格式
 
@@ -59,7 +141,7 @@ LEGO SPIKE App 的 `.llsp3` 專案 ⇄ SPIKE 3 MicroPython **雙向轉換器**�
 - 「移動幾公分」需要輪徑換算，預設 56 mm 輪，請自行調整。
 - 反向只認得 SPIKE 3 官方 API 的呼叫；第三方函式庫、`import` 其他模組不會變積木。
 - 反向的 `while not …` 會變成「重複直到」（積木版每圈自動讓出，原本的 sleep 多餘）。
-- 開機動畫／音效檔不會搬（`.wav`、`.svg` 資產不處理）。
+- 音效 `.wav`、圖像 `.svg` 資產不會搬過去。
 
 ## 開發
 

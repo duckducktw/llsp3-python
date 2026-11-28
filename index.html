@@ -73,21 +73,23 @@
 <body>
 <header>
   <h1><span class="dot"></span>llsp3 ⇄ Python</h1>
-  <span class="tag">SPIKE App 積木 ⇄ SPIKE 3 MicroPython（雙向，輸出都能直接在編輯器打開）</span>
+  <span class="tag" id="tagline">SPIKE App 積木 ⇄ SPIKE 3 MicroPython（雙向，輸出都能直接在編輯器打開）</span>
+  <span class="spacer" style="flex:1"></span>
+  <button id="langBtn" style="padding:5px 12px;font-size:12px">EN</button>
 </header>
 
 <main>
   <section class="side">
     <div class="drop" id="drop">
-      <b>拖入 .llsp3 或 .py</b>
-      <small>積木專案、Python 專案、純 .py 都可以，自動判斷方向</small>
+      <b id="dropTitle">拖入 .llsp3 或 .py</b>
+      <small id="dropSub">積木專案、Python 專案、純 .py 都可以，自動判斷方向</small>
     </div>
     <input type="file" id="file" accept=".llsp3,.zip,.py">
     <div class="filebox" id="filebox" style="display:none"></div>
 
     <div class="opts">
-      <label><input type="checkbox" id="optComments" checked> 在程式碼加中文註解</label>
-      <label><input type="checkbox" id="optPreamble" checked> 需要時附加輔助函式（速度／加速度設定）</label>
+      <label><input type="checkbox" id="optComments" checked> <span id="optCommentsLbl">在程式碼加註解</span></label>
+      <label><input type="checkbox" id="optPreamble" checked> <span id="optPreambleLbl">需要時附加輔助函式（速度／加速度設定）</span></label>
     </div>
 
     <div class="btns">
@@ -96,11 +98,7 @@
       <button id="btnCopy" disabled>複製程式碼</button>
     </div>
 
-    <div class="filebox" style="background:#161a20" id="dirbox">
-      積木專案 → Python 程式碼 ＋ Python 模式 .llsp3<br>
-      Python 專案／.py → Word Blocks ＋ 積木模式 .llsp3<br>
-      產出的 .llsp3 拖進 SPIKE App 就會用對應編輯器打開。
-    </div>
+    <div class="filebox" style="background:#161a20" id="dirbox"></div>
   </section>
 
   <section class="right">
@@ -110,41 +108,138 @@
       <span class="chip" id="chipWarn" style="display:none"></span>
     </div>
     <div class="split">
-      <pre id="out"><div class="empty">拖一個 .llsp3（或 .py）進來就會自動轉換。</div></pre>
-      <div id="warnBox"><h3>轉換提醒</h3><ul id="warnList"></ul></div>
+      <pre id="out"><div class="empty" id="emptyHint">拖一個 .llsp3（或 .py）進來就會自動轉換。</div></pre>
+      <div id="warnBox"><h3 id="warnTitle">轉換提醒</h3><ul id="warnList"></ul></div>
     </div>
     <details class="help">
-      <summary>積木 → Python 對照規則</summary>
-      <table>
-        <tr><th>積木（Word Blocks）</th><th>轉出的 Python（SPIKE 3 API）</th></tr>
-        <tr><td>開始 / 當程式開始</td><td><code>async def main(): …  runloop.run(main())</code></td></tr>
-        <tr><td>馬達 X 依速度轉 N 度</td><td><code>await motor.run_for_degrees(port.X, N, velocity=…)</code></td></tr>
-        <tr><td>馬達 X 轉到位置 P</td><td><code>await motor.run_to_relative_position(port.X, P, velocity, direction=motor.CLOCKWISE)</code></td></tr>
-        <tr><td>馬達 X 以 N % 功率啟動</td><td><code>motor.set_duty_cycle(port.X, N)</code></td></tr>
-        <tr><td>設定馬達 X 速度 N %</td><td>寫進 <code>_speeds[port.X] = N*10</code>，之後的轉動用它當 velocity</td></tr>
-        <tr><td>馬達 X 停止</td><td><code>motor.stop(port.X)</code></td></tr>
-        <tr><td>馬達 X 角度</td><td><code>motor.relative_position(port.X)</code></td></tr>
-        <tr><td>重置馬達角度計數</td><td><code>motor.reset_relative_position(port.X, 0)</code></td></tr>
-        <tr><td>設定移動馬達（AB）</td><td><code>motor_pair.pair(motor_pair.PAIR_1, port.A, port.B)</code></td></tr>
-        <tr><td>以左右速度 N / M 開始移動</td><td><code>motor_pair.move_tank(motor_pair.PAIR_1, N*10, M*10)</code></td></tr>
-        <tr><td>停止移動</td><td><code>motor_pair.stop(motor_pair.PAIR_1)</code></td></tr>
-        <tr><td>顏色感測器 C 反射光</td><td><code>color_sensor.reflection(port.C)</code></td></tr>
-        <tr><td>顏色感測器 C 偵測到黑色</td><td><code>color_sensor.color(port.C) == color.BLACK</code></td></tr>
-        <tr><td>等待 N 秒</td><td><code>await runloop.sleep_ms(N*1000)</code></td></tr>
-        <tr><td>等待直到 &lt;條件&gt;</td><td><code>while not (條件): await runloop.sleep_ms(10)</code></td></tr>
-        <tr><td>重複直到 / 永遠重複 / 重複 N 次</td><td><code>while not …: / while True: / for _ in range(N):</code></td></tr>
-        <tr><td>如果／否則</td><td><code>if 條件: … else: …</code></td></tr>
-        <tr><td>自訂積木（含參數）</td><td><code>async def 名稱(參數…):</code>，呼叫處 <code>await 名稱(…)</code></td></tr>
-        <tr><td>變數 設為 / 改變</td><td>模組層級變數（函式內自動加 <code>global</code>）</td></tr>
-        <tr><td>數學運算、比較、邏輯</td><td>原生 Python 運算子；三角函式自動換算徑度</td></tr>
-      </table>
-      <p style="margin:0 0 14px">尚未支援的積木會在原位置留下 <code># ⚠ 未支援</code> 註解並列在「轉換提醒」，不會被默默吃掉。</p>
+      <summary id="helpSummary">積木 → Python 對照規則</summary>
+      <div id="helpTable"></div>
+      <p style="margin:0 0 14px" id="helpNote">尚未支援的積木會在原位置留下 <code># ⚠ 未支援</code> 註解並列在「轉換提醒」，不會被默默吃掉。</p>
     </details>
   </section>
 </main>
 
 <script>
 /*==CORE-START==*/
+
+/* ============================================================
+   語系（zh / en）—— tr('中文樣板', 參數…) → 目前語系字串
+   ============================================================ */
+let LANG = 'zh';
+const I18N_EN = {
+  /* --- 錯誤／讀檔 --- */
+  '不支援的壓縮方式 {0}（{1}）': 'Unsupported compression method {0} ({1})',
+  '不是有效的 zip（找不到 EOCD）': 'Not a valid zip (no EOCD found)',
+  '找不到 manifest.json，可能不是 .llsp3': 'manifest.json not found — is this really a .llsp3?',
+  'Python 專案缺少 projectbody.json': 'Python project is missing projectbody.json',
+  'scratch.sb3 裡沒有 project.json': 'scratch.sb3 contains no project.json',
+  '找不到 scratch.sb3 / project.json': 'Neither scratch.sb3 nor project.json found',
+  '這個瀏覽器不支援 DecompressionStream，請用 Chrome / Edge / Firefox 新版': 'This browser lacks DecompressionStream — use a recent Chrome / Edge / Firefox',
+
+  /* --- 正向：註解 --- */
+  '# 由 llsp3 → Python 轉換器產生（SPIKE App 3 / MicroPython）': '# Generated by the llsp3 → Python converter (SPIKE App 3 / MicroPython)',
+  '# 自訂積木：{0}': '# Custom block: {0}',
+  '# ---- 變數（Word Blocks 的變數是全域） ----': '# ---- Variables (Word Blocks variables are global) ----',
+  '# ---- 轉換輔助：Word Blocks 的「設定馬達速度」沒有對應 API，這裡自己記 ----': '# ---- Helpers: Word Blocks has no "set motor speed" API, so we track it ourselves ----',
+  '_speeds = {}  # 埠 → 速度（deg/s，Word Blocks 的 % × 10）': '_speeds = {}  # port -> speed (deg/s, Word Blocks % x 10)',
+  '  # 沒設定過就當 100 %': '  # defaults to 100 %',
+  '  # 56 mm 輪、每公分角度換算，輪徑不同請自行調整': '  # 56 mm wheel; adjust this factor for your wheel',
+  'return _speeds.get(p, 1000)  # 沒設定過就當 100 %': 'return _speeds.get(p, 1000)  # defaults to 100 %',
+  '_accels = {}  # 埠 → 加速度（deg/s²）': '_accels = {}  # port -> acceleration (deg/s^2)',
+  '_stops = {}  # 埠 → 停止方式（motor.COAST / BRAKE / HOLD）': '_stops = {}  # port -> stop behaviour (motor.COAST / BRAKE / HOLD)',
+  '# ⚠ 未支援積木：{0}': '# ⚠ Unsupported block: {0}',
+  '# ⚠ 未支援：{0}': '# ⚠ Unsupported: {0}',
+  '# ⚠ 未支援：{0}（Python API 沒有對應函式）': '# ⚠ Unsupported: {0} (no equivalent in the Python API)',
+  '# ⚠ 未支援：停止程式（Python API 沒有對應函式，可改成 return）': '# ⚠ Unsupported: stop program (no equivalent in the Python API — use return)',
+  '# ⚠ 未支援：播放音效檔（轉換器不搬 .wav，請自行用 hub.sound 或 light_matrix 呈現）': '# ⚠ Unsupported: playing sound files (the converter does not move .wav assets)',
+  '# ⚠ 未支援：重設計時器（SPIKE 3 Python 沒有計時器 API）': '# ⚠ Unsupported: reset timer (SPIKE 3 Python has no timer API)',
+  '# ⚠ 未支援：設定姿態基準': '# ⚠ Unsupported: set orientation reference',
+  '# ⚠ 找不到自訂積木定義：{0}': '# ⚠ Custom block definition not found: {0}',
+  '0  # ⚠ 未支援：移動速度': '0  # ⚠ Unsupported: movement speed',
+  '# 以左右功率（%）啟動，右輪反向補正等同 motor_pair 的極性慣例': '# Start with left/right power (%); the right motor is inverted like motor_pair does',
+  '  # 原本有時間限制，write 會等字跑完': '  # original block had a time limit; write() waits for the text to finish',
+  ' * 360 / (math.pi * 5.6))  # 56 mm 輪、每公分角度換算，輪徑不同請自行調整': ' * 360 / (math.pi * 5.6))  # 56 mm wheel; adjust for your wheel diameter',
+  '    # ⚠ 這個事件積木沒有可用的 Python 觸發條件，內容不會自動執行': '    # ⚠ This event block has no usable Python trigger, so the body will not run',
+  '# ⚠ 沒有找到「當程式開始」積木，沒有自動啟動程式': '# ⚠ No "when program starts" block found — nothing is started automatically',
+  '# 當程式開始': '# When program starts',
+
+  /* --- 正向：警告 --- */
+  '事件積木 {0} 無法對應觸發條件，內容只保留在函式裡（不會自動執行）': 'Event block {0} has no matching trigger; its body is kept in a function but will not run',
+  '有 {0} 個積木沒接在帽子下面（積木編輯器裡也不會執行），已略過：{1}': '{0} block(s) are not attached under a hat block (they would not run in the editor either) and were skipped: {1}',
+  '未支援積木 {0}（{1} 個），已在原位置留下註解': 'Unsupported block {0} ({1}x) — left a comment in place',
+  '找不到「當程式開始」積木，產出的檔案只有函式定義，不會自己跑。': 'No "when program starts" block: the file only defines functions and will not run by itself.',
+  '「以左右速度開始移動」前面沒有「設定移動馬達」，已假設底盤是 A / B。': '"Start moving at left/right speed" has no "set movement motors" before it — assuming A / B.',
+  '「以左右功率開始移動」前面沒有「設定移動馬達」，已假設底盤是 A / B。': '"Start moving with left/right power" has no "set movement motors" before it — assuming A / B.',
+  '「移動」積木依常見參數（距離 / 單位 / 方向）轉換，輪徑設定請自行確認每公分對應角度。': 'The "move" block was mapped from the usual parameters (distance / unit / direction); check the cm-to-degrees factor yourself.',
+
+  /* --- 反向：預覽與警告 --- */
+  '定義積木「{0}」': 'Custom block "{0}"',
+  '當程式開始': 'When program starts',
+  '呼叫積木「{0}」': 'Call custom block "{0}"',
+  '如果 {0}': 'If {0}',
+  '如果 {0}（否則…）': 'If {0} (else…)',
+  '等待直到 {0}': 'Wait until {0}',
+  '重複直到 {0}': 'Repeat until {0}',
+  '永遠重複': 'Forever',
+  '重複 {0} 次': 'Repeat {0} times',
+  '等待 {0} 秒': 'Wait {0} seconds',
+  '馬達 {0} 以 {1} % 功率啟動': 'Motor {0} start at {1} % power',
+  '馬達 {0} 以 {1} % 速度往{2}時針轉': 'Motor {0} run at {1} % {2}',
+  '馬達 {0} 停止': 'Motor {0} stop',
+  '馬達 {0} 的角度計數設為 {1}': 'Motor {0} degrees counted = {1}',
+  '馬達 {0} 轉到位置 {1}': 'Motor {0} go to position {1}',
+  '馬達 {0} 往{1}時針轉 {2}{3}': 'Motor {0} turn {1} {2}{3}',
+  '順': 'clockwise',
+  '逆': 'counterclockwise',
+  ' 度': ' degrees',
+  ' 圈': ' rotations',
+  ' 秒': ' seconds',
+  '設定移動馬達 {0}': 'Set movement motors {0}',
+  '以左右速度 {0} / {1} 開始移動': 'Start moving at left/right speed {0} / {1}',
+  '停止移動': 'Stop moving',
+  'LED 顯示 {0}': 'LED display {0}',
+  '反向轉換略過 {0}（{1} 處），請在編輯器手動補回': 'Reverse conversion skipped {0} ({1}x) — add it back manually in the editor',
+  '「while not …」轉成「重複直到」：迴圈內的 sleep 已被忽略（積木版本每圈會自動讓出）': '"while not …" became "repeat until": the sleep inside is dropped (blocks yield every iteration)',
+  '看不懂這行，已略過：{0}': 'Could not understand this line, skipped: {0}',
+  '看不懂的運算式：{0}': 'Could not understand this expression: {0}',
+  'runloop.run 裡的 {0} 找不到對應的 def，已略過。': '{0} in runloop.run has no matching def — skipped.',
+  '找不到 runloop.run(...) 或 async 函式，沒有任何「當程式開始」腳本。': 'No runloop.run(...) or async function found — no "when program starts" script.',
+
+  /* --- UI --- */
+  '尚未載入檔案': 'No file loaded yet',
+  '讀取中…': 'Reading…',
+  '轉換失敗': 'Conversion failed',
+  '轉換失敗：{0}': 'Conversion failed: {0}',
+  '{0} 段程式 · {1} 個自訂積木 · {2}': '{0} script(s) · {1} custom block(s) · {2}',
+  '{0} 個積木 · {1} 個自訂積木 · {2}': '{0} block(s) · {1} custom block(s) · {2}',
+  '模組 {0}': 'modules {0}',
+  '無額外模組': 'no extra modules',
+  '擴充 {0}': 'extensions {0}',
+  '無擴充': 'no extensions',
+  '{0} 個提醒': '{0} reminder(s)',
+  '全部積木都轉過去了': 'Everything converted',
+  '已複製 ✓': 'Copied ✓',
+  '複製程式碼': 'Copy code',
+  '下載 .py': 'Download .py',
+  '下載 .llsp3': 'Download .llsp3',
+  '純 Python 檔（.py）': 'Plain Python file (.py)',
+  'Python 專案（type: python）': 'Python project (type: python)',
+  '積木專案（type: {0}）· {1} 個擴充': 'Blocks project (type: {0}) · {1} extension(s)',
+  '轉成積木': 'Converted to blocks',
+  '以下是轉出來的積木結構（實際內容在 .llsp3 裡；拖進編輯器就能看到積木）': 'Block structure produced by the conversion (the real thing lives in the .llsp3 — drop it into the editor to see blocks)',
+  '拖一個 .llsp3（或 .py）進來就會自動轉換。': 'Drop a .llsp3 (or .py) here to convert.',
+  '拖入 .llsp3 或 .py': 'Drop a .llsp3 or .py',
+  '或點這裡選檔（積木／Python／.py）': 'or click to pick a file (blocks / Python / .py)',
+  '積木專案、Python 專案、純 .py 都可以，自動判斷方向': 'Blocks projects, Python projects and plain .py files — direction is detected automatically'
+};
+
+function tr(template) {
+  const args = Array.prototype.slice.call(arguments, 1);
+  let out = template;
+  if (LANG === 'en' && I18N_EN[template]) out = I18N_EN[template];
+  return out.replace(/\{(\d+)\}/g, (m, i) => (args[i] !== undefined ? args[i] : m));
+}
+
 /* ============================================================
    llsp3 → Python 轉換核心（不碰 DOM，可獨立測試）
    ============================================================ */
@@ -171,7 +266,7 @@ const TE = new TextEncoder();
 
 async function inflateRaw(bytes) {
   if (typeof DecompressionStream === 'undefined') {
-    throw new Error('這個瀏覽器不支援 DecompressionStream，請用 Chrome / Edge / Firefox 新版');
+    throw new Error(tr('這個瀏覽器不支援 DecompressionStream，請用 Chrome / Edge / Firefox 新版'));
   }
   const ds = new DecompressionStream('deflate-raw');
   const stream = new Blob([bytes]).stream().pipeThrough(ds);
@@ -206,7 +301,7 @@ async function unzip(buffer) {
     let data;
     if (method === 0) data = raw.slice();
     else if (method === 8) data = await inflateRaw(raw);
-    else throw new Error('不支援的壓縮方式 ' + method + '（' + name + '）');
+    else throw new Error(tr('不支援的壓縮方式 {0}（{1}）', method, name));
     files.set(name, data);
     off += 46 + nlen + elen + clen;
   }
@@ -292,12 +387,12 @@ async function makeZip(entries) {
 async function readLlsp3(buffer) {
   const files = await unzip(buffer);
   const manRaw = files.get('manifest.json');
-  if (!manRaw) throw new Error('找不到 manifest.json，可能不是 .llsp3');
+  if (!manRaw) throw new Error(tr('找不到 manifest.json，可能不是 .llsp3'));
   const manifest = JSON.parse(TD.decode(manRaw));
   const result = { manifest, kind: manifest.type, project: null, pythonSource: null, icon: files.get('icon.svg') || null, warnings: [] };
   if (manifest.type === 'python') {
     const bodyRaw = files.get('projectbody.json');
-    if (!bodyRaw) throw new Error('Python 專案缺少 projectbody.json');
+    if (!bodyRaw) throw new Error(tr('Python 專案缺少 projectbody.json'));
     const body = JSON.parse(TD.decode(bodyRaw));
     result.pythonSource = body.main || '';
   } else {
@@ -306,12 +401,12 @@ async function readLlsp3(buffer) {
     if (sb3) {
       const inner = await unzip(sb3.buffer.slice(sb3.byteOffset, sb3.byteOffset + sb3.byteLength));
       const pj = inner.get('project.json');
-      if (!pj) throw new Error('scratch.sb3 裡沒有 project.json');
+      if (!pj) throw new Error(tr('scratch.sb3 裡沒有 project.json'));
       result.project = JSON.parse(TD.decode(pj));
     } else if (files.get('project.json')) {
       result.project = JSON.parse(TD.decode(files.get('project.json')));
     } else {
-      throw new Error('找不到 scratch.sb3 / project.json');
+      throw new Error(tr('找不到 scratch.sb3 / project.json'));
     }
   }
   return result;
@@ -542,7 +637,7 @@ class Gen {
       const lines = [header];
       if (gl.length) lines.push('    global ' + gl.join(', '));
       lines.push(...this.ensureBody(body, 1));
-      if (this.opts.comments) defsOut.push('# 自訂積木：' + (proccode || info.pyName));
+      if (this.opts.comments) defsOut.push(tr('# 自訂積木：{0}', proccode || info.pyName));
       defsOut.push(...lines, '');
     }
 
@@ -563,7 +658,7 @@ class Gen {
           body = ['    while True:', '        await runloop.until(lambda: ' + trig + ')']
             .concat(this.stmtChain(hat.next, 2));
         } else {
-          this.warn('事件積木 ' + hat.opcode + ' 無法對應觸發條件，內容只保留在函式裡（不會自動執行）');
+          this.warn(tr('事件積木 {0} 無法對應觸發條件，內容只保留在函式裡（不會自動執行）', hat.opcode));
           body = ['    # ⚠ 這個事件積木沒有可用的 Python 觸發條件，內容不會自動執行']
             .concat(this.stmtChain(hat.next, 1));
         }
@@ -584,19 +679,19 @@ class Gen {
     // 散落積木提醒
     if (orphans.size) {
       const desc = [...orphans.entries()].map(([op, n]) => op + '×' + n).join('、');
-      this.warn('有 ' + [...orphans.values()].reduce((a, b) => a + b, 0) + ' 個積木沒接在帽子下面（積木編輯器裡也不會執行），已略過：' + desc);
+      this.warn(tr('有 {0} 個積木沒接在帽子下面（積木編輯器裡也不會執行），已略過：{1}', [...orphans.values()].reduce((a, b) => a + b, 0), desc));
     }
 
     // 3) 組裝
     const head = [];
     const bodyOut = [];
 
-    if (this.opts.comments) head.push('# 由 llsp3 → Python 轉換器產生（SPIKE App 3 / MicroPython）');
+    if (this.opts.comments) head.push(tr('# 由 llsp3 → Python 轉換器產生（SPIKE App 3 / MicroPython）'));
 
     bodyOut.push(...defsOut);
 
     for (const t of tasks) {
-      if (this.opts.comments) bodyOut.push('# ' + (t.hat.opcode === 'flipperevents_whenProgramStarts' ? '當程式開始' : t.hat.opcode));
+      if (this.opts.comments) bodyOut.push('# ' + (t.hat.opcode === 'flipperevents_whenProgramStarts' ? tr('當程式開始') : t.hat.opcode));
       bodyOut.push(...t.lines, '');
     }
 
@@ -605,15 +700,15 @@ class Gen {
       bodyOut.push('runloop.run(' + runTasks.map(t => t.name + '()').join(', ') + ')');
       this.use('runloop');
     } else {
-      this.warn('找不到「當程式開始」積木，產出的檔案只有函式定義，不會自己跑。');
-      bodyOut.push('# ⚠ 沒有找到「當程式開始」積木，沒有自動啟動程式');
+      this.warn(tr('找不到「當程式開始」積木，產出的檔案只有函式定義，不會自己跑。'));
+      bodyOut.push(tr('# ⚠ 沒有找到「當程式開始」積木，沒有自動啟動程式'));
     }
 
     // 前置：import + 輔助
     const imports = this.buildImports();
     const preamble = this.buildPreamble();
     const varDecl = this.varInit.length
-      ? (this.opts.comments ? ['# ---- 變數（Word Blocks 的變數是全域） ----'] : [])
+      ? (this.opts.comments ? [tr('# ---- 變數（Word Blocks 的變數是全域） ----')] : [])
           .concat(this.varInit.map(v => v.py + ' = ' + v.value))
       : [];
     const code = [].concat(
@@ -628,7 +723,7 @@ class Gen {
 
     // 未支援統計
     if (this.unsupported.size) {
-      for (const [op, n] of this.unsupported) this.warn('未支援積木 ' + op + '（' + n + ' 個），已在原位置留下註解');
+      for (const [op, n] of this.unsupported) this.warn(tr('未支援積木 {0}（{1} 個），已在原位置留下註解', op, n));
     }
 
     return { code, warnings: this.warnings, modules: [...this.mods], pairKnown: this.pairKnown, stats: this.stats };
@@ -672,19 +767,19 @@ class Gen {
   buildPreamble() {
     const out = [];
     if (this.helpers.has('speed')) {
-      out.push('# ---- 轉換輔助：Word Blocks 的「設定馬達速度」沒有對應 API，這裡自己記 ----');
-      out.push('_speeds = {}  # 埠 → 速度（deg/s，Word Blocks 的 % × 10）');
+      out.push(tr('# ---- 轉換輔助：Word Blocks 的「設定馬達速度」沒有對應 API，這裡自己記 ----'));
+      out.push(tr('_speeds = {}  # 埠 → 速度（deg/s，Word Blocks 的 % × 10）'));
       out.push('');
       out.push('def _set_speed(ports, pct):');
       out.push('    for p in ports:');
       out.push('        _speeds[p] = int(pct * 10)');
       out.push('');
       out.push('def _speed_of(p):');
-      out.push('    return _speeds.get(p, 1000)  # 沒設定過就當 100 %');
+      out.push('    return _speeds.get(p, 1000)' + tr('  # 沒設定過就當 100 %'));
     }
     if (this.helpers.has('accel')) {
       out.push('');
-      out.push('_accels = {}  # 埠 → 加速度（deg/s²）');
+      out.push(tr('_accels = {}  # 埠 → 加速度（deg/s²）'));
       out.push('');
       out.push('def _set_accel(ports, acc):');
       out.push('    for p in ports:');
@@ -695,7 +790,7 @@ class Gen {
     }
     if (this.helpers.has('stopmethod')) {
       out.push('');
-      out.push('_stops = {}  # 埠 → 停止方式（motor.COAST / BRAKE / HOLD）');
+      out.push(tr('_stops = {}  # 埠 → 停止方式（motor.COAST / BRAKE / HOLD）'));
       out.push('');
       out.push('def _set_stop(ports, method):');
       out.push('    for p in ports:');
@@ -793,10 +888,10 @@ class Gen {
       }
       case 'control_stop':
         this.bad(op);
-        return L('# ⚠ 未支援：停止程式（Python API 沒有對應函式，可改成 return）');
+        return L(tr('# ⚠ 未支援：停止程式（Python API 沒有對應函式，可改成 return）'));
       case 'flippercontrol_stop': case 'flippercontrol_stopOtherStacks':
         this.bad(op);
-        return L('# ⚠ 未支援：' + op + '（Python API 沒有對應函式）');
+        return L(tr('# ⚠ 未支援：{0}（Python API 沒有對應函式）', op));
 
       /* ---- 變數 ---- */
       case 'data_setvariableto': {
@@ -818,7 +913,7 @@ class Gen {
         const info = this.procs[m.proccode];
         if (!info) {
           this.bad(op);
-          return L('# ⚠ 找不到自訂積木定義：' + (m.proccode || '?'));
+          return L(tr('# ⚠ 找不到自訂積木定義：{0}', m.proccode || '?'));
         }
         const ids = info.ids.length ? info.ids : safeJson(m.argumentids, []);
         const args = ids.map((aid, i) => {
@@ -931,16 +1026,16 @@ class Gen {
       }
       case 'flippermoremove_startDualSpeed': {
         this.use('motor_pair');
-        if (!this.pairKnown) this.warn('「以左右速度開始移動」前面沒有「設定移動馬達」，已假設底盤是 A / B。');
+        if (!this.pairKnown) this.warn(tr('「以左右速度開始移動」前面沒有「設定移動馬達」，已假設底盤是 A / B。'));
         const l = expr(b.inputs.LEFT), r = expr(b.inputs.RIGHT);
         return [pad + 'motor_pair.move_tank(motor_pair.PAIR_1, int(' + l + ' * 10), int(' + r + ' * 10))'];
       }
       case 'flippermoremove_startDualPower': {
         this.use('motor_pair'); this.use('motor');
-        if (!this.pairKnown) this.warn('「以左右功率開始移動」前面沒有「設定移動馬達」，已假設底盤是 A / B。');
+        if (!this.pairKnown) this.warn(tr('「以左右功率開始移動」前面沒有「設定移動馬達」，已假設底盤是 A / B。'));
         const l = expr(b.inputs.LEFT), r = expr(b.inputs.RIGHT);
         return [
-          pad + '# 以左右功率（%）啟動，右輪反向補正等同 motor_pair 的極性慣例',
+          pad + tr('# 以左右功率（%）啟動，右輪反向補正等同 motor_pair 的極性慣例'),
           pad + 'motor.set_duty_cycle(' + this.pair[0] + ', int(' + l + '))',
           pad + 'motor.set_duty_cycle(' + this.pair[1] + ', int(-(' + r + ')))'
         ];
@@ -951,14 +1046,14 @@ class Gen {
         const unit = String(this.selector(b.inputs.UNIT) || 'cm').toLowerCase();
         const dirRaw = this.selector(b.inputs.DIRECTION);
         const sign = dirRaw === 'backward' || dirRaw === 'backwards' ? -1 : 1;
-        this.warn('「移動」積木依常見參數（距離 / 單位 / 方向）轉換，輪徑設定請自行確認每公分對應角度。');
+        this.warn(tr('「移動」積木依常見參數（距離 / 單位 / 方向）轉換，輪徑設定請自行確認每公分對應角度。'));
         const steer = b.inputs.STEERING ? expr(b.inputs.STEERING) : '0';
         if (unit === 'seconds' || unit === 'time') {
           return [pad + 'await motor_pair.move_for_time(motor_pair.PAIR_1, int(' + dist + ' * 1000), ' + steer + ', velocity=' + (sign < 0 ? '-' : '') + this.speedExpr(null, 1) + ')'];
         }
         const degs = unit === 'rotations'
           ? sign + ' * int(' + dist + ' * 360)'
-          : sign + ' * int(' + dist + ' * 360 / (math.pi * 5.6))  # 56 mm 輪、每公分角度換算，輪徑不同請自行調整';
+          : sign + ' * int(' + dist + ' * 360 / (math.pi * 5.6))' + tr('  # 56 mm 輪、每公分角度換算，輪徑不同請自行調整');
         this.use('math');
         return [pad + 'await motor_pair.move_for_degrees(motor_pair.PAIR_1, ' + degs + ', ' + steer + ', velocity=' + this.speedExpr(null, 1) + ')'];
       }
@@ -974,10 +1069,10 @@ class Gen {
         return [pad + 'hub.motion_sensor.reset_yaw_angle()'];
       case 'flippersensors_resetTimer':
         this.bad(op);
-        return [pad + '# ⚠ 未支援：重設計時器（SPIKE 3 Python 沒有計時器 API）'];
+        return [pad + tr('# ⚠ 未支援：重設計時器（SPIKE 3 Python 沒有計時器 API）')];
       case 'flippermoresensors_setOrientation':
         this.bad(op);
-        return [pad + '# ⚠ 未支援：設定姿態基準'];
+        return [pad + tr('# ⚠ 未支援：設定姿態基準')];
 
       /* ---- 聲音 / 燈 ---- */
       case 'flippersound_beep':
@@ -994,7 +1089,7 @@ class Gen {
         return [pad + 'hub.sound.stop()'];
       case 'flippersound_playSound': case 'flippersound_playSoundUntilDone':
         this.bad(op);
-        return [pad + '# ⚠ 未支援：播放音效檔（轉換器不搬 .wav，請自行用 hub.sound 或 light_matrix 呈現）'];
+        return [pad + tr('# ⚠ 未支援：播放音效檔（轉換器不搬 .wav，請自行用 hub.sound 或 light_matrix 呈現）')];
 
       case 'flipperdisplay_ledMatrixText': case 'flipperlight_lightDisplayText': {
         this.use('light_matrix');
@@ -1002,7 +1097,7 @@ class Gen {
         const unit = this.selector(b.inputs.UNIT);
         if (unit && /sec|time/i.test(String(unit))) {
           const v = b.inputs.DURATION || b.inputs.VALUE2 ? expr(b.inputs.DURATION || b.inputs.VALUE2) : '1';
-          return [pad + 'await light_matrix.write(' + txt + ')  # 原本有時間限制，write 會等字跑完'];
+          return [pad + 'await light_matrix.write(' + txt + ')' + tr('  # 原本有時間限制，write 會等字跑完')];
         }
         return [pad + 'await light_matrix.write(' + txt + ')'];
       }
@@ -1012,7 +1107,7 @@ class Gen {
 
       default:
         this.bad(op);
-        return [pad + '# ⚠ 未支援積木：' + op];
+        return [pad + tr('# ⚠ 未支援積木：{0}', op)];
     }
   }
 
@@ -1611,7 +1706,7 @@ class Rev {
       };
       const defId = this.B('procedures_definition', { inputs: { custom_block: [1, proto] }, topLevel: true, x: 620, y });
       this.blocks[proto].parent = defId;
-      this.preview.push({ depth: 0, text: '定義積木「' + name + '(' + info.args.map(a => a.name).join(', ') + ')」' });
+      this.preview.push({ depth: 0, text: tr('定義積木「{0}」', name + '(' + info.args.map(a => a.name).join(', ') + ')') });
       this.curProc = info;
       const bodyIds = this.emitBlockList(info.def.body, defId, 1);
       this.curProc = null;
@@ -1623,12 +1718,12 @@ class Rev {
     // 主程式（runloop.run 裡的函式 → 當程式開始）
     const starts = (startNames.length ? startNames : defs.filter(d => d.async).map(d => d.name)).slice(0, 8);
     let sx = 0;
-    if (!starts.length) this.warn('找不到 runloop.run(...) 或 async 函式，沒有任何「當程式開始」腳本。');
+    if (!starts.length) this.warn(tr('找不到 runloop.run(...) 或 async 函式，沒有任何「當程式開始」腳本。'));
     for (const name of starts) {
       const d = defs.find(x => x.name === name);
-      if (!d) { this.warn('runloop.run 裡的 ' + name + ' 找不到對應的 def，已略過。'); continue; }
+      if (!d) { this.warn(tr('runloop.run 裡的 {0} 找不到對應的 def，已略過。', name)); continue; }
       const hatId = this.B('flipperevents_whenProgramStarts', { topLevel: true, x: sx, y: 0 });
-      this.preview.push({ depth: 0, text: '當程式開始' });
+      this.preview.push({ depth: 0, text: tr('當程式開始') });
       this.curProc = null;
       const bodyIds = this.emitBlockList(d.body, hatId, 1);
       const chained = this.chain(bodyIds, hatId);
@@ -1636,7 +1731,7 @@ class Rev {
       sx += 420;
     }
 
-    for (const [op, n] of this.unsupported) this.warn('反向轉換略過 ' + op + '（' + n + ' 處），請在編輯器手動補回');
+    for (const [op, n] of this.unsupported) this.warn(tr('反向轉換略過 {0}（{1} 處），請在編輯器手動補回', op, n));
     return { blocks: this.blocks, vars: this.vars, preview: this.preview, warnings: this.warnings, extensions: this.extensions() };
   }
 
@@ -1705,14 +1800,14 @@ class Rev {
     const condId = this.condInput(b0.cond);
     if (node.branches.length === 1 && !node.orelse) {
       const id = this.B('control_if', { inputs: { CONDITION: condId } });
-      this.pushPreview(0, '如果 ' + this.textOf(b0.cond));
+      this.pushPreview(0, tr('如果 {0}', this.textOf(b0.cond)));
       const body = this.chain(this.emitBlockList(b0.body, id, (this.curDepth || 0) + 1), id);
       if (body) { this.blocks[id].inputs.SUBSTACK = [2, body]; }
       return this.wrapIfBody(id);
     }
     // if / elif / else → control_if_else（else 內再放 if）
     const id = this.B('control_if_else', { inputs: { CONDITION: condId } });
-    this.pushPreview(0, '如果 ' + this.textOf(b0.cond) + '（否則…）');
+    this.pushPreview(0, tr('如果 {0}（否則…）', this.textOf(b0.cond)));
     const t = this.chain(this.emitBlockList(b0.body, id, (this.curDepth || 0) + 1), id);
     if (t) this.blocks[id].inputs.SUBSTACK = [2, t];
     let elseNodes = node.orelse || [];
@@ -1731,7 +1826,7 @@ class Rev {
     // while True → 永遠重複
     if (/^True$/.test(node.cond.trim())) {
       const id = this.B('control_forever');
-      this.pushPreview(0, '永遠重複');
+      this.pushPreview(0, tr('永遠重複'));
       const c = this.chain(this.emitBlockList(body, id, (this.curDepth || 0) + 1), id);
       if (c) this.blocks[id].inputs.SUBSTACK = [2, c];
       return id;
@@ -1742,14 +1837,14 @@ class Rev {
     const cond = m ? m[1] : 'not (' + node.cond + ')';
     if (onlySleep) {
       const id = this.B('control_wait_until', { inputs: { CONDITION: this.condInput(cond) } });
-      this.pushPreview(0, '等待直到 ' + this.textOf(cond));
+      this.pushPreview(0, tr('等待直到 {0}', this.textOf(cond)));
       return id;
     }
     const id = this.B('control_repeat_until', { inputs: { CONDITION: this.condInput(cond) } });
-    this.pushPreview(0, '重複直到 ' + this.textOf(cond));
+    this.pushPreview(0, tr('重複直到 {0}', this.textOf(cond)));
     const c = this.chain(this.emitBlockList(body, id, (this.curDepth || 0) + 1), id);
     if (c) this.blocks[id].inputs.SUBSTACK = [2, c];
-    this.warn('「while not …」轉成「重複直到」：迴圈內的 sleep 已被忽略（積木版本每圈會自動讓出）');
+    this.warn(tr('「while not …」轉成「重複直到」：迴圈內的 sleep 已被忽略（積木版本每圈會自動讓出）'));
     return id;
   }
 
@@ -1757,7 +1852,7 @@ class Rev {
     const m = node.iter.match(/^range\(\s*(.+?)\s*\)$/);
     if (!m) { this.bad('for'); return null; }
     const id = this.B('control_repeat', { inputs: { TIMES: this.valueInput(m[1]) } });
-    this.pushPreview(0, '重複 ' + m[1] + ' 次');
+    this.pushPreview(0, tr('重複 {0} 次', m[1]));
     const c = this.chain(this.emitBlockList(node.body, id, (this.curDepth || 0) + 1), id);
     if (c) this.blocks[id].inputs.SUBSTACK = [2, c];
     return id;
@@ -1771,14 +1866,14 @@ class Rev {
     if ((m = src.match(/^runloop\.sleep_ms\((.*)\)$/))) {
       const arg = this.numOfExpr(m[1]);
       const secs = arg != null ? Math.round((arg / 1000) * 1000) / 1000 : null;
-      this.pushPreview(0, '等待 ' + (secs != null ? secs : m[1]) + ' 秒');
+      this.pushPreview(0, tr('等待 {0} 秒', secs != null ? secs : m[1]));
       return [this.B('control_wait', {
         inputs: { DURATION: secs != null ? this.inNum(secs) : this.valueInput(m[1] + ' / 1000') }
       })];
     }
     // runloop.until(lambda: cond) → 等待直到
     if ((m = src.match(/^runloop\.until\(\s*lambda\s*:\s*(.+?)\s*\)$/))) {
-      this.pushPreview(0, '等待直到 ' + this.textOf(m[1]));
+      this.pushPreview(0, tr('等待直到 {0}', this.textOf(m[1])));
       return [this.B('control_wait_until', { inputs: { CONDITION: this.condInput(m[1]) } })];
     }
     // 自訂積木呼叫
@@ -1797,14 +1892,14 @@ class Rev {
           tagName: 'mutation', children: [], proccode: fname + info.args.map(() => ' %s').join(''),
           argumentids: JSON.stringify(info.args.map(a => a.id)), warp: 'false'
         };
-        this.pushPreview(0, '呼叫積木「' + fname + '」');
+        this.pushPreview(0, tr('呼叫積木「{0}」', fname));
         return [id];
       }
       const api = this.apiStmt(call);
       if (api) return api;
     }
-    this.bad('未知陳述式：' + src.slice(0, 40));
-    this.warn('看不懂這行，已略過：' + src.slice(0, 80));
+    this.bad('stmt:' + src.slice(0, 24));
+    this.warn(tr('看不懂這行，已略過：{0}', src.slice(0, 80)));
     return [];
   }
 
@@ -1827,7 +1922,7 @@ class Rev {
       case 'motor.set_duty_cycle': {
         const raw = this.portLetter(a0()) || 'A';
         const sel = this.portSel('flippermoremotor', raw, true);
-        this.pushPreview(0, '馬達 ' + raw + ' 以 ' + this.valueText(call.args[1]) + ' % 功率啟動');
+        this.pushPreview(0, tr('馬達 {0} 以 {1} % 功率啟動', raw, this.valueText(call.args[1])));
         return [this.B('flippermoremotor_motorStartPower', {
           inputs: { PORT: [1, sel], POWER: call.args[1] ? this.valueInputSrc(call.args[1]) : this.inNum(0) }
         })];
@@ -1847,18 +1942,18 @@ class Rev {
         out.push(this.B('flippermotor_motorStartDirection', {
           inputs: { PORT: [1, this.portSel('flippermotor', raw, true)], DIRECTION: [1, this.dirSel(dir)] }
         }));
-        this.pushPreview(0, '馬達 ' + raw + ' 以 ' + this.valueText(dirNode) + ' % 速度往' + (dir === 'clockwise' ? '順' : '逆') + '時針轉');
+        this.pushPreview(0, tr('馬達 {0} 以 {1} % 速度往{2}時針轉', raw, this.valueText(dirNode), tr(dir === 'clockwise' ? '順' : '逆')));
         return out;
       }
       case 'motor.stop': {
         const raw = this.portLetter(a0()) || 'A';
-        this.pushPreview(0, '馬達 ' + raw + ' 停止');
+        this.pushPreview(0, tr('馬達 {0} 停止', raw));
         return [this.B('flippermotor_motorStop', { inputs: { PORT: [1, this.portSel('flippermotor', raw, true)] } })];
       }
       case 'motor.reset_relative_position': {
         const raw = this.portLetter(a0()) || 'A';
         const sel = this.portSel('flippermoremotor', raw, true);
-        this.pushPreview(0, '重置馬達 ' + raw + ' 的角度計數為 ' + this.valueText(call.args[1]));
+        this.pushPreview(0, tr('馬達 {0} 的角度計數設為 {1}', raw, this.valueText(call.args[1])));
         return [this.B('flippermoremotor_motorSetDegreeCounted', {
           inputs: { PORT: [1, sel], VALUE: call.args[1] ? this.valueInputSrc(call.args[1]) : this.inNum(0) }
         })];
@@ -1871,7 +1966,7 @@ class Rev {
         const pos = call.args[1];
         const dirRaw = call.kwargs.direction ? this.enumName(call.kwargs.direction) : '';
         const dir = /COUNTER/i.test(dirRaw) ? 'counterclockwise' : 'clockwise';
-        this.pushPreview(0, '馬達 ' + raw + ' 轉到位置 ' + this.valueText(pos));
+        this.pushPreview(0, tr('馬達 {0} 轉到位置 {1}', raw, this.valueText(pos)));
         return [this.B('flippermotor_motorGoDirectionToPosition', {
           inputs: {
             PORT: [1, this.portSel('flippermotor', raw, true)],
@@ -1883,7 +1978,7 @@ class Rev {
       case 'motor_pair.pair': {
         const l = this.portLetter(call.args[1]) || 'A';
         const r = this.portLetter(call.args[2]) || 'B';
-        this.pushPreview(0, '設定移動馬達 ' + l + r);
+        this.pushPreview(0, tr('設定移動馬達 {0}', l + r));
         return [this.B('flippermove_setMovementPair', {
           inputs: { PAIR: [1, this.sel('flippermove_movement-port-selector', 'field_flippermove_movement-port-selector', l + r)] }
         })];
@@ -1891,24 +1986,24 @@ class Rev {
       case 'motor_pair.move_tank': {
         const L = this.unscale10(call.args[1]);
         const R = this.unscale10(call.args[2]);
-        this.pushPreview(0, '以左右速度 ' + this.valueText(L) + ' / ' + this.valueText(R) + ' 開始移動');
+        this.pushPreview(0, tr('以左右速度 {0} / {1} 開始移動', this.valueText(L), this.valueText(R)));
         return [this.B('flippermoremove_startDualSpeed', {
           inputs: { LEFT: this.valueInputSrc(L), RIGHT: this.valueInputSrc(R) }
         })];
       }
       case 'motor_pair.stop': {
-        this.pushPreview(0, '停止移動');
+        this.pushPreview(0, tr('停止移動'));
         return [this.B('flippermove_stopMove', {})];
       }
       case 'motor_pair.move_for_degrees': case 'motor_pair.move_for_time': case 'motor_pair.move':
-        this.bad('移動（' + fn + '）');
+        this.bad(fn);
         return [];
       case 'hub.sound.beep':
         this.bad('hub.sound.beep');
         return [];
       case 'light_matrix.write': {
         const txt = call.args[0];
-        this.pushPreview(0, 'LED 顯示 ' + this.valueText(txt));
+        this.pushPreview(0, tr('LED 顯示 {0}', this.valueText(txt)));
         return [this.B('flipperdisplay_ledMatrixText', {
           inputs: { TEXT: txt ? this.valueInputSrc(txt) : this.inStr('Hi!') }
         })];
@@ -1951,7 +2046,7 @@ class Rev {
         VALUE: this.valueInputSrc(valueNode)
       }
     }));
-    this.pushPreview(0, '馬達 ' + raw + ' 往' + (sign < 0 ? '逆' : '順') + '時針轉 ' + this.valueText(valueNode) + (unit === 'seconds' ? ' 秒' : unit === 'rotations' ? ' 圈' : ' 度'));
+    this.pushPreview(0, tr('馬達 {0} 往{1}時針轉 {2}{3}', raw, tr(sign < 0 ? '逆' : '順'), this.valueText(valueNode), tr(unit === 'seconds' ? ' 秒' : unit === 'rotations' ? ' 圈' : ' 度')));
     return out;
   }
 
@@ -2065,7 +2160,7 @@ class Rev {
           if (node.op === '>=') return null;
           if (node.op === '<=') return this.B('operator_not', { inputs: { OPERAND: this.asBlockInput({ t: 'cmp', op: '>', l: node.l, r: node.r }) } });
           if (node.op === '!=') return this.B('operator_not', { inputs: { OPERAND: this.asBlockInput({ t: 'cmp', op: '==', l: node.l, r: node.r }) } });
-          this.bad('比較 ' + node.op);
+          this.bad('cmp ' + node.op);
           return null;
         }
         return this.B(op, { inputs: { OPERAND1: this.valueInputSrc(node.l), OPERAND2: this.valueInputSrc(node.r) } });
@@ -2198,8 +2293,8 @@ class Rev {
     if (MATHOP[full]) {
       return this.B('operator_mathop', { fields: { OPERATOR: [MATHOP[full], null] }, inputs: { NUM: this.valueInputSrc(node.args[0]) } });
     }
-    this.bad('運算式 ' + full);
-    this.warn('看不懂的運算式：' + pySrc(node).slice(0, 60));
+    this.bad(full);
+    this.warn(tr('看不懂的運算式：{0}', pySrc(node).slice(0, 60)));
     return null;
   }
 
@@ -2326,6 +2421,116 @@ async function buildBlocksLlsp3({ name, source, manifest, icon, spriteName }) {
 /* ============================================================
    UI
    ============================================================ */
+
+/* ---------- 介面語系 ---------- */
+const HELP_ROWS = [
+  ['開始 / 當程式開始', 'async def main(): …  runloop.run(main())', 'On start / when program starts', 'async def main(): …  runloop.run(main())'],
+  ['馬達 X 依速度轉 N 度', 'await motor.run_for_degrees(port.X, N, velocity)', 'Motor X turn N degrees', 'await motor.run_for_degrees(port.X, N, velocity)'],
+  ['馬達 X 轉到位置 P', 'await motor.run_to_relative_position(port.X, P, velocity, direction=…)', 'Motor X go to position P', 'await motor.run_to_relative_position(port.X, P, velocity, direction=…)'],
+  ['馬達 X 以 N % 功率啟動', 'motor.set_duty_cycle(port.X, N)', 'Motor X start at power N %', 'motor.set_duty_cycle(port.X, N)'],
+  ['設定馬達速度 N %', '_speeds[port.X] = N * 10', 'Set motor speed to N %', '_speeds[port.X] = N * 10'],
+  ['重置角度計數', 'motor.reset_relative_position(port.X, v)', 'Reset degrees counted', 'motor.reset_relative_position(port.X, v)'],
+  ['設定移動馬達', 'motor_pair.pair(motor_pair.PAIR_1, port.A, port.B)', 'Set movement motors', 'motor_pair.pair(motor_pair.PAIR_1, port.A, port.B)'],
+  ['左右速度 N / M 開始移動', 'motor_pair.move_tank(motor_pair.PAIR_1, N*10, M*10)', 'Start moving at left/right speed', 'motor_pair.move_tank(motor_pair.PAIR_1, N*10, M*10)'],
+  ['反射光 / 偵測到某顏色', 'color_sensor.reflection(port.C) / color_sensor.color(port.C) == color.BLACK', 'Reflected light / color is X', 'color_sensor.reflection(port.C) / color_sensor.color(port.C) == color.BLACK'],
+  ['等待 N 秒', 'await runloop.sleep_ms(N*1000)', 'Wait N seconds', 'await runloop.sleep_ms(N*1000)'],
+  ['等待直到 <條件>', 'while not (條件): await runloop.sleep_ms(10)', 'Wait until <condition>', 'while not (cond): await runloop.sleep_ms(10)'],
+  ['重複直到 / 永遠重複 / 重複 N 次', 'while not …: / while True: / for _ in range(N):', 'Repeat until / Forever / Repeat N', 'while not …: / while True: / for _ in range(N):'],
+  ['如果／否則', 'if 條件: … else: …', 'If / else', 'if cond: … else: …'],
+  ['自訂積木（含參數）', 'async def 名稱(參數…):，呼叫 await 名稱(…)', 'Custom block (with params)', 'async def name(...):, call with await name(...)'],
+  ['變數 設為 / 改變', '模組層級變數（函式內自動加 global）', 'Variable set / change', 'module-level variable (global added automatically)'],
+  ['數學運算、比較、邏輯', '原生 Python 運算子；三角函式自動換算徑度', 'Math / compare / logic', 'native Python operators; trig uses radians']
+];
+
+const UI_TEXT = {
+  zh: {
+    title: 'llsp3 ⇄ Python 轉換器',
+    tagline: 'SPIKE App 積木 ⇄ SPIKE 3 MicroPython（雙向，輸出都能直接在編輯器打開）',
+    dropTitle: '拖入 .llsp3 或 .py',
+    dropSub: '積木專案、Python 專案、純 .py 都可以，自動判斷方向',
+    optComments: '在程式碼加註解',
+    optPreamble: '需要時附加輔助函式（速度／加速度設定）',
+    btnLlsp3: '下載 .llsp3',
+    btnCopy: '複製程式碼',
+    dirbox: '積木專案 → Python 程式碼 ＋ Python 模式 .llsp3<br>Python 專案／.py → Word Blocks ＋ 積木模式 .llsp3<br>產出的 .llsp3 拖進 SPIKE App 就會用對應編輯器打開。',
+    warnTitle: '轉換提醒',
+    helpSummary: '積木 → Python 對照規則',
+    helpHeadA: '積木（Word Blocks）',
+    helpHeadB: '轉出的 Python（SPIKE 3 API）',
+    helpNote: '尚未支援的積木會在原位置留下 <code># ⚠ 未支援</code> 註解並列在「轉換提醒」，不會被默默吃掉。',
+    empty: '拖一個 .llsp3（或 .py）進來就會自動轉換。',
+    langBtn: 'EN'
+  },
+  en: {
+    title: 'llsp3 ⇄ Python converter',
+    tagline: 'SPIKE App blocks ⇄ SPIKE 3 MicroPython (both directions, output opens straight in the editor)',
+    dropTitle: 'Drop a .llsp3 or .py',
+    dropSub: 'Blocks project, Python project or plain .py — direction is detected automatically',
+    optComments: 'Add comments to the code',
+    optPreamble: 'Add helper functions when needed (speed / acceleration)',
+    btnLlsp3: 'Download .llsp3',
+    btnCopy: 'Copy code',
+    dirbox: 'Blocks project → Python source + Python-mode .llsp3<br>Python project / .py → Word Blocks + blocks-mode .llsp3<br>Drag the result into the SPIKE App and it opens in the matching editor.',
+    warnTitle: 'Conversion notes',
+    helpSummary: 'Blocks → Python mapping',
+    helpHeadA: 'Word Blocks',
+    helpHeadB: 'Generated Python (SPIKE 3 API)',
+    helpNote: 'Unsupported blocks leave a <code># ⚠ unsupported</code> comment in place and are listed under "Conversion notes" — nothing is dropped silently.',
+    empty: 'Drop a .llsp3 (or .py) to convert.',
+    langBtn: '中文'
+  }
+};
+
+function applyLang() {
+  const T = UI_TEXT[LANG] || UI_TEXT.zh;
+  document.title = T.title;
+  document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-Hant';
+  const set = (id, key) => { const el = document.getElementById(id); if (el) el.innerHTML = T[key]; };
+  set('tagline', 'tagline');
+  set('dropTitle', 'dropTitle');
+  set('dropSub', 'dropSub');
+  set('optCommentsLbl', 'optComments');
+  set('optPreambleLbl', 'optPreamble');
+  set('dirbox', 'dirbox');
+  set('warnTitle', 'warnTitle');
+  set('helpSummary', 'helpSummary');
+  set('helpNote', 'helpNote');
+  const lb = document.getElementById('langBtn');
+  if (lb) lb.textContent = T.langBtn;
+  const btnLlsp3El = document.getElementById('btnLlsp3');
+  if (btnLlsp3El) btnLlsp3El.textContent = T.btnLlsp3;
+  const btnCopyEl = document.getElementById('btnCopy');
+  if (btnCopyEl && !/✓/.test(btnCopyEl.textContent)) btnCopyEl.textContent = T.btnCopy;
+  const btnPyEl = document.getElementById('btnPy');
+  if (btnPyEl) btnPyEl.textContent = tr('下載 .py');
+  // 對照表
+  const tbl = document.getElementById('helpTable');
+  if (tbl) {
+    const rows = HELP_ROWS.map(r => LANG === 'en'
+      ? '<tr><td>' + r[2] + '</td><td><code>' + r[3] + '</code></td></tr>'
+      : '<tr><td>' + r[0] + '</td><td><code>' + r[1] + '</code></td></tr>').join('');
+    tbl.innerHTML = '<table><tr><th>' + T.helpHeadA + '</th><th>' + T.helpHeadB + '</th></tr>' + rows + '</table>';
+  }
+  // 動態區域
+  if (state && state.result) render(state.result);
+  else {
+    const e = document.getElementById('emptyHint');
+    if (e) e.textContent = T.empty;
+    const st = document.getElementById('stat');
+    if (st && /尚未載入|No file/.test(st.textContent)) st.textContent = LANG === 'en' ? 'No file loaded yet' : '尚未載入檔案';
+  }
+}
+
+document.getElementById('langBtn').addEventListener('click', () => {
+  LANG = LANG === 'zh' ? 'en' : 'zh';
+  try { localStorage.setItem('llsp3lang', LANG); } catch (e) {}
+  applyLang();
+});
+try {
+  const saved = localStorage.getItem('llsp3lang');
+  if (saved === 'en' || saved === 'zh') LANG = saved;
+} catch (e) {}
+
 const $ = s => document.querySelector(s);
 const dropEl = $('#drop'), fileEl = $('#file'), filebox = $('#filebox');
 const outEl = $('#out'), statEl = $('#stat'), warnBox = $('#warnBox'), warnList = $('#warnList');
@@ -2356,36 +2561,37 @@ function renderPreview(pv) {
     return '<div class="' + cls + '" style="padding-left:' + (x.depth * 18) + 'px">' +
       (x.depth ? '▸ ' : '') + x.text.replace(/</g, '&lt;') + '</div>';
   }).join('');
-  outEl.innerHTML = '<div class="pvn">以下是轉出來的積木結構（實際內容在 .llsp3 裡；拖進編輯器就能看到積木）</div>' + html;
+  outEl.innerHTML = '<div class="pvn">' + tr('以下是轉出來的積木結構（實際內容在 .llsp3 裡；拖進編輯器就能看到積木）') + '</div>' + html;
 }
 
 function render(result) {
   if (result.preview) { renderPreview(result.preview); }
   else outEl.innerHTML = highlight(result.code);
   if (result.preview) {
-    statEl.textContent = result.blockCount + ' 個積木 · ' + result.procCount + ' 個自訂積木 · ' +
-      (result.extensions.length ? '擴充 ' + result.extensions.join('/') : '無擴充');
+    statEl.textContent = tr('{0} 個積木 · {1} 個自訂積木 · {2}', result.blockCount, result.procCount,
+      result.extensions.length ? tr('擴充 {0}', result.extensions.join('/')) : tr('無擴充'));
   } else {
     const st = result.stats;
-    statEl.textContent = st.scripts + ' 段程式 · ' + st.procs + ' 個自訂積木 · ' + (result.modules.length ? '模組 ' + result.modules.join('/') : '無額外模組');
+    statEl.textContent = tr('{0} 段程式 · {1} 個自訂積木 · {2}', st.scripts, st.procs,
+      result.modules.length ? tr('模組 {0}', result.modules.join('/')) : tr('無額外模組'));
   }
   if (result.warnings.length) {
     warnBox.classList.add('on');
     warnList.innerHTML = result.warnings.map(w => '<li>' + w.replace(/</g, '&lt;') + '</li>').join('');
     chipWarn.style.display = '';
     chipWarn.className = 'chip warn';
-    chipWarn.textContent = result.warnings.length + ' 個提醒';
+    chipWarn.textContent = tr('{0} 個提醒', result.warnings.length);
   } else {
     warnBox.classList.remove('on');
     chipWarn.style.display = '';
     chipWarn.className = 'chip ok';
-    chipWarn.textContent = '全部積木都轉過去了';
+    chipWarn.textContent = tr('全部積木都轉過去了');
   }
 }
 
 async function handleFile(file) {
   try {
-    statEl.textContent = '讀取中…';
+    statEl.textContent = tr('讀取中…');
     const buf = await file.arrayBuffer();
     const isPy = /\.py$/i.test(file.name);
     let llsp3 = null;
@@ -2422,14 +2628,14 @@ async function handleFile(file) {
     }
 
     filebox.style.display = '';
-    const kindText = isPy ? '純 Python 檔（.py）'
-      : (llsp3.kind === 'python' ? 'Python 專案（type: python）' : '積木專案（type: ' + llsp3.kind + '）· ' + (llsp3.manifest.extensions || []).length + ' 個擴充');
+    const kindText = isPy ? tr('純 Python 檔（.py）')
+      : (llsp3.kind === 'python' ? tr('Python 專案（type: python）') : tr('積木專案（type: {0}）· {1} 個擴充', llsp3.kind, (llsp3.manifest.extensions || []).length));
     filebox.innerHTML = '<b>' + file.name.replace(/</g, '&lt;') + '</b>' + kindText;
     render(state.result);
   } catch (err) {
     console.error(err);
-    statEl.textContent = '轉換失敗';
-    outEl.innerHTML = '<div class="empty">轉換失敗：' + String(err.message || err).replace(/</g, '&lt;') + '</div>';
+    statEl.textContent = tr('轉換失敗');
+    outEl.innerHTML = '<div class="empty">' + tr('轉換失敗：{0}', String(err.message || err).replace(/</g, '&lt;')) + '</div>';
     [btnPy, btnLlsp3, btnCopy].forEach(b => b.disabled = true);
     state = null;
   }
@@ -2440,7 +2646,7 @@ function setButtons(dir) {
   btnCopy.disabled = dir !== 'py';
   btnLlsp3.disabled = false;
   btnLlsp3.classList.add('pri');
-  btnPy.textContent = '下載 .py';
+  btnPy.textContent = tr('下載 .py');
 }
 
 function download(name, bytes, mime) {
@@ -2491,9 +2697,11 @@ btnCopy.addEventListener('click', async () => {
   if (!state) return;
   await navigator.clipboard.writeText(state.result.code);
   const old = btnCopy.textContent;
-  btnCopy.textContent = '已複製 ✓';
+  btnCopy.textContent = tr('已複製 ✓');
   setTimeout(() => { btnCopy.textContent = old; }, 1200);
 });
+
+applyLang();
 </script>
 </body>
 </html>
