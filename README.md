@@ -38,6 +38,8 @@ has to bridge four structural differences:
 | Execution | sequence wire, fan-out runs all branches | top-to-bottom stack |
 | Units | ultrasonic in cm / inches | `distance_sensor.distance()` is **mm** (×10 / ×25.4 on conversion) |
 
+![EV3 → Blocks](docs/ev3-to-blocks.png)
+
 Port mapping is automatic and collision-free: motors keep their EV3 letters (`A`–`D`), sensors take
 the remaining letters in order (input 1 → `C`, 2 → `D`, …). The mapping is printed in the
 conversion notes — wire the robot accordingly.
