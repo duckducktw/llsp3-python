@@ -1,0 +1,2499 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llsp3 ⇄ Python 轉換器</title>
+<style>
+  :root{
+    --bg:#12151a; --panel:#181c23; --panel2:#1e232b; --line:#2a313b;
+    --fg:#e6eaf0; --dim:#8b96a5; --blue:#3990EF; --pink:#EA66C9; --ok:#57c88a; --warn:#f2b544; --bad:#ef6b6b;
+    --mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg);color:var(--fg);font:14px/1.6 system-ui,-apple-system,"Noto Sans TC","Microsoft JhengHei",sans-serif;display:flex;flex-direction:column}
+  header{display:flex;align-items:baseline;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);flex:0 0 auto}
+  header h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.2px}
+  header .tag{font-size:12px;color:var(--dim)}
+  header .dot{width:8px;height:8px;border-radius:50%;background:var(--blue);display:inline-block;margin-right:6px;vertical-align:1px}
+  main{flex:1 1 auto;display:grid;grid-template-columns:340px 1fr;min-height:0}
+  @media (max-width:860px){ main{grid-template-columns:1fr;grid-template-rows:auto 1fr} }
+  .side{border-right:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:14px;overflow:auto}
+  .drop{border:1.5px dashed #35404e;border-radius:10px;padding:22px 14px;text-align:center;color:var(--dim);cursor:pointer;transition:.15s;background:var(--panel)}
+  .drop:hover,.drop.over{border-color:var(--blue);color:var(--fg);background:#1b2432}
+  .drop b{display:block;color:var(--fg);font-size:14px;margin-bottom:4px}
+  .drop small{font-size:12px}
+  input[type=file]{display:none}
+  .filebox{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:12px;color:var(--dim);overflow-wrap:anywhere;word-break:normal}
+  .filebox b{color:var(--fg);font-size:13px;display:block;margin-bottom:2px}
+  .btns{display:flex;flex-direction:column;gap:8px}
+  button{font:inherit;font-size:13px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--fg);cursor:pointer;text-align:left;transition:.12s}
+  button:hover:not(:disabled){border-color:#43505f;background:#232a34}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.pri{background:var(--blue);border-color:var(--blue);color:#08101c;font-weight:650}
+  button.pri:hover:not(:disabled){background:#4f9ff5;border-color:#4f9ff5}
+  .opts{font-size:12.5px;color:var(--dim);display:flex;flex-direction:column;gap:7px}
+  .opts label{display:flex;gap:8px;align-items:center;cursor:pointer}
+  .opts input{accent-color:var(--blue)}
+  .right{display:flex;flex-direction:column;min-width:0;min-height:0}
+  .bar{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);flex:0 0 auto;flex-wrap:wrap}
+  .bar .stat{font-size:12px;color:var(--dim)}
+  .bar .spacer{flex:1}
+  .chip{font-size:11.5px;padding:3px 8px;border-radius:99px;border:1px solid var(--line);color:var(--dim)}
+  .chip.bad{color:var(--bad);border-color:#4a2a2a;background:#241a1a}
+  .chip.warn{color:var(--warn);border-color:#463a1e;background:#231f16}
+  .chip.ok{color:var(--ok);border-color:#22402f;background:#16241c}
+  pre#out{flex:1 1 auto;margin:0;padding:16px 18px;overflow:auto;font-family:var(--mono);font-size:12.5px;line-height:1.62;tab-size:4;white-space:pre}
+  .c{color:#6e7c8f}       /* comment */
+  .k{color:#c792ea}       /* keyword */
+  .s{color:#a5e075}       /* string */
+  .n{color:#f2b544}       /* number */
+  .f{color:#71c7f5}       /* func/call */
+  .w{color:#ff9e64}       /* warn */
+  .split{display:grid;grid-template-columns:1fr;min-height:0;flex:1 1 auto}
+  #warnBox{padding:0 18px 14px;overflow:auto;max-height:34vh;border-top:1px solid var(--line);display:none}
+  #warnBox.on{display:block}
+  #warnBox h3{font-size:12.5px;color:var(--warn);margin:12px 0 6px;font-weight:600}
+  #warnBox ul{margin:0;padding-left:18px;font-size:12.5px;color:var(--dim)}
+  #warnBox li{margin-bottom:3px;word-break:break-all}
+  #warnBox code{font-family:var(--mono);color:var(--fg);background:#242a33;padding:1px 5px;border-radius:4px;font-size:11.5px}
+  details.help{border-top:1px solid var(--line);padding:0 18px;font-size:12.5px;color:var(--dim);flex:0 0 auto}
+  details.help summary{cursor:pointer;padding:9px 0;color:var(--fg);font-size:12.5px}
+  details.help table{border-collapse:collapse;width:100%;margin:0 0 14px;font-size:12px}
+  details.help th,details.help td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
+  details.help th{color:var(--fg);font-weight:600}
+  details.help code{font-family:var(--mono);color:#9fd0ff;font-size:11.5px}
+  .empty{color:var(--dim);padding:40px 20px;text-align:center;font-size:13px}
+  .pv{padding:1px 0;color:var(--fg)}
+  .pv.hd{color:#9fd0ff;font-weight:600;margin-top:8px}
+  .pvn{color:var(--dim);padding-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="dot"></span>llsp3 ⇄ Python</h1>
+  <span class="tag">SPIKE App 積木 ⇄ SPIKE 3 MicroPython（雙向，輸出都能直接在編輯器打開）</span>
+</header>
+
+<main>
+  <section class="side">
+    <div class="drop" id="drop">
+      <b>拖入 .llsp3 或 .py</b>
+      <small>積木專案、Python 專案、純 .py 都可以，自動判斷方向</small>
+    </div>
+    <input type="file" id="file" accept=".llsp3,.zip,.py">
+    <div class="filebox" id="filebox" style="display:none"></div>
+
+    <div class="opts">
+      <label><input type="checkbox" id="optComments" checked> 在程式碼加中文註解</label>
+      <label><input type="checkbox" id="optPreamble" checked> 需要時附加輔助函式（速度／加速度設定）</label>
+    </div>
+
+    <div class="btns">
+      <button id="btnPy" disabled>下載 .py</button>
+      <button id="btnLlsp3" class="pri" disabled>下載 .llsp3</button>
+      <button id="btnCopy" disabled>複製程式碼</button>
+    </div>
+
+    <div class="filebox" style="background:#161a20" id="dirbox">
+      積木專案 → Python 程式碼 ＋ Python 模式 .llsp3<br>
+      Python 專案／.py → Word Blocks ＋ 積木模式 .llsp3<br>
+      產出的 .llsp3 拖進 SPIKE App 就會用對應編輯器打開。
+    </div>
+  </section>
+
+  <section class="right">
+    <div class="bar">
+      <span class="stat" id="stat">尚未載入檔案</span>
+      <span class="spacer"></span>
+      <span class="chip" id="chipWarn" style="display:none"></span>
+    </div>
+    <div class="split">
+      <pre id="out"><div class="empty">拖一個 .llsp3（或 .py）進來就會自動轉換。</div></pre>
+      <div id="warnBox"><h3>轉換提醒</h3><ul id="warnList"></ul></div>
+    </div>
+    <details class="help">
+      <summary>積木 → Python 對照規則</summary>
+      <table>
+        <tr><th>積木（Word Blocks）</th><th>轉出的 Python（SPIKE 3 API）</th></tr>
+        <tr><td>開始 / 當程式開始</td><td><code>async def main(): …  runloop.run(main())</code></td></tr>
+        <tr><td>馬達 X 依速度轉 N 度</td><td><code>await motor.run_for_degrees(port.X, N, velocity=…)</code></td></tr>
+        <tr><td>馬達 X 轉到位置 P</td><td><code>await motor.run_to_relative_position(port.X, P, velocity, direction=motor.CLOCKWISE)</code></td></tr>
+        <tr><td>馬達 X 以 N % 功率啟動</td><td><code>motor.set_duty_cycle(port.X, N)</code></td></tr>
+        <tr><td>設定馬達 X 速度 N %</td><td>寫進 <code>_speeds[port.X] = N*10</code>，之後的轉動用它當 velocity</td></tr>
+        <tr><td>馬達 X 停止</td><td><code>motor.stop(port.X)</code></td></tr>
+        <tr><td>馬達 X 角度</td><td><code>motor.relative_position(port.X)</code></td></tr>
+        <tr><td>重置馬達角度計數</td><td><code>motor.reset_relative_position(port.X, 0)</code></td></tr>
+        <tr><td>設定移動馬達（AB）</td><td><code>motor_pair.pair(motor_pair.PAIR_1, port.A, port.B)</code></td></tr>
+        <tr><td>以左右速度 N / M 開始移動</td><td><code>motor_pair.move_tank(motor_pair.PAIR_1, N*10, M*10)</code></td></tr>
+        <tr><td>停止移動</td><td><code>motor_pair.stop(motor_pair.PAIR_1)</code></td></tr>
+        <tr><td>顏色感測器 C 反射光</td><td><code>color_sensor.reflection(port.C)</code></td></tr>
+        <tr><td>顏色感測器 C 偵測到黑色</td><td><code>color_sensor.color(port.C) == color.BLACK</code></td></tr>
+        <tr><td>等待 N 秒</td><td><code>await runloop.sleep_ms(N*1000)</code></td></tr>
+        <tr><td>等待直到 &lt;條件&gt;</td><td><code>while not (條件): await runloop.sleep_ms(10)</code></td></tr>
+        <tr><td>重複直到 / 永遠重複 / 重複 N 次</td><td><code>while not …: / while True: / for _ in range(N):</code></td></tr>
+        <tr><td>如果／否則</td><td><code>if 條件: … else: …</code></td></tr>
+        <tr><td>自訂積木（含參數）</td><td><code>async def 名稱(參數…):</code>，呼叫處 <code>await 名稱(…)</code></td></tr>
+        <tr><td>變數 設為 / 改變</td><td>模組層級變數（函式內自動加 <code>global</code>）</td></tr>
+        <tr><td>數學運算、比較、邏輯</td><td>原生 Python 運算子；三角函式自動換算徑度</td></tr>
+      </table>
+      <p style="margin:0 0 14px">尚未支援的積木會在原位置留下 <code># ⚠ 未支援</code> 註解並列在「轉換提醒」，不會被默默吃掉。</p>
+    </details>
+  </section>
+</main>
+
+<script>
+/*==CORE-START==*/
+/* ============================================================
+   llsp3 → Python 轉換核心（不碰 DOM，可獨立測試）
+   ============================================================ */
+
+/* ---------- CRC32 ---------- */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(bytes) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+/* ---------- ZIP 讀取 ---------- */
+const TD = new TextDecoder();
+const TE = new TextEncoder();
+
+async function inflateRaw(bytes) {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('這個瀏覽器不支援 DecompressionStream，請用 Chrome / Edge / Firefox 新版');
+  }
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([bytes]).stream().pipeThrough(ds);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function unzip(buffer) {
+  const u8 = new Uint8Array(buffer);
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  // 找 EOCD
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 22 - 65535); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('不是有效的 zip（找不到 EOCD）');
+  const count = dv.getUint16(eocd + 10, true);
+  let off = dv.getUint32(eocd + 16, true);
+  const files = new Map();
+  for (let i = 0; i < count; i++) {
+    if (dv.getUint32(off, true) !== 0x02014b50) break;
+    const method = dv.getUint16(off + 10, true);
+    const csize = dv.getUint32(off + 20, true);
+    const nlen = dv.getUint16(off + 28, true);
+    const elen = dv.getUint16(off + 30, true);
+    const clen = dv.getUint16(off + 32, true);
+    const lho = dv.getUint32(off + 42, true);
+    const name = TD.decode(u8.subarray(off + 46, off + 46 + nlen));
+    const lnlen = dv.getUint16(lho + 26, true);
+    const lelen = dv.getUint16(lho + 28, true);
+    const start = lho + 30 + lnlen + lelen;
+    const raw = u8.subarray(start, start + csize);
+    let data;
+    if (method === 0) data = raw.slice();
+    else if (method === 8) data = await inflateRaw(raw);
+    else throw new Error('不支援的壓縮方式 ' + method + '（' + name + '）');
+    files.set(name, data);
+    off += 46 + nlen + elen + clen;
+  }
+  return files;
+}
+
+/* ---------- ZIP 寫出（有 CompressionStream 就 deflate，否則 store） ---------- */
+async function deflateRaw(bytes) {
+  if (typeof CompressionStream === 'undefined') return null;
+  try {
+    const cs = new CompressionStream('deflate-raw');
+    const stream = new Blob([bytes]).stream().pipeThrough(cs);
+    const out = new Uint8Array(await new Response(stream).arrayBuffer());
+    return out.length < bytes.length ? out : null;   // 壓了反而更大就用原始資料
+  } catch (e) { return null; }
+}
+
+async function makeZip(entries) {
+  // entries: [{name, data:Uint8Array}]
+  const enc = [];
+  const central = [];
+  let offset = 0;
+  const dt = new Date();
+  const dosTime = ((dt.getHours() & 31) << 11) | ((dt.getMinutes() & 63) << 5) | ((dt.getSeconds() / 2) & 31);
+  const dosDate = (((dt.getFullYear() - 1980) & 127) << 9) | (((dt.getMonth() + 1) & 15) << 5) | (dt.getDate() & 31);
+  for (const e of entries) {
+    const nameBytes = TE.encode(e.name);
+    const crc = crc32(e.data);
+    const packed = e.data.length > 256 ? await deflateRaw(e.data) : null;
+    const payload = packed || e.data;
+    const method = packed ? 8 : 0;
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const ldv = new DataView(lh.buffer);
+    ldv.setUint32(0, 0x04034b50, true);
+    ldv.setUint16(4, 20, true);
+    ldv.setUint16(6, 0, true);
+    ldv.setUint16(8, method, true);
+    ldv.setUint16(10, dosTime, true);
+    ldv.setUint16(12, dosDate, true);
+    ldv.setUint32(14, crc, true);
+    ldv.setUint32(18, payload.length, true);
+    ldv.setUint32(22, e.data.length, true);
+    ldv.setUint16(26, nameBytes.length, true);
+    ldv.setUint16(28, 0, true);
+    lh.set(nameBytes, 30);
+    enc.push(lh, payload);
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cdv = new DataView(ch.buffer);
+    cdv.setUint32(0, 0x02014b50, true);
+    cdv.setUint16(4, 20, true);
+    cdv.setUint16(6, 20, true);
+    cdv.setUint16(8, 0, true);
+    cdv.setUint16(10, method, true);
+    cdv.setUint16(12, dosTime, true);
+    cdv.setUint16(14, dosDate, true);
+    cdv.setUint32(16, crc, true);
+    cdv.setUint32(20, payload.length, true);
+    cdv.setUint32(24, e.data.length, true);
+    cdv.setUint16(28, nameBytes.length, true);
+    cdv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+    central.push(ch);
+    offset += lh.length + payload.length;
+  }
+  const cdSize = central.reduce((a, b) => a + b.length, 0);
+  const eocd = new Uint8Array(22);
+  const edv = new DataView(eocd.buffer);
+  edv.setUint32(0, 0x06054b50, true);
+  edv.setUint16(8, entries.length, true);
+  edv.setUint16(10, entries.length, true);
+  edv.setUint32(12, cdSize, true);
+  edv.setUint32(16, offset, true);
+  let total = offset + cdSize + 22;
+  const out = new Uint8Array(total);
+  let p = 0;
+  for (const b of enc) { out.set(b, p); p += b.length; }
+  for (const b of central) { out.set(b, p); p += b.length; }
+  out.set(eocd, p);
+  return out;
+}
+
+/* ---------- llsp3 讀取 ---------- */
+async function readLlsp3(buffer) {
+  const files = await unzip(buffer);
+  const manRaw = files.get('manifest.json');
+  if (!manRaw) throw new Error('找不到 manifest.json，可能不是 .llsp3');
+  const manifest = JSON.parse(TD.decode(manRaw));
+  const result = { manifest, kind: manifest.type, project: null, pythonSource: null, icon: files.get('icon.svg') || null, warnings: [] };
+  if (manifest.type === 'python') {
+    const bodyRaw = files.get('projectbody.json');
+    if (!bodyRaw) throw new Error('Python 專案缺少 projectbody.json');
+    const body = JSON.parse(TD.decode(bodyRaw));
+    result.pythonSource = body.main || '';
+  } else {
+    let sb3 = files.get('scratch.sb3');
+    if (!sb3 && files.get('project.json')) sb3 = null;
+    if (sb3) {
+      const inner = await unzip(sb3.buffer.slice(sb3.byteOffset, sb3.byteOffset + sb3.byteLength));
+      const pj = inner.get('project.json');
+      if (!pj) throw new Error('scratch.sb3 裡沒有 project.json');
+      result.project = JSON.parse(TD.decode(pj));
+    } else if (files.get('project.json')) {
+      result.project = JSON.parse(TD.decode(files.get('project.json')));
+    } else {
+      throw new Error('找不到 scratch.sb3 / project.json');
+    }
+  }
+  return result;
+}
+
+/* ---------- Python 專案打包 ---------- */
+function randomId(n = 12) {
+  const cs = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let s = '';
+  for (let i = 0; i < n; i++) s += cs[Math.floor(Math.random() * cs.length)];
+  return s;
+}
+
+async function buildPythonLlsp3({ name, source, manifest, icon }) {
+  const now = new Date().toISOString();
+  const hw = (manifest && manifest.hardware) ? Object.values(manifest.hardware)[0] : null;
+  const out = {
+    type: 'python',
+    appType: 'llsp3',
+    autoDelete: false,
+    created: (manifest && manifest.created) || now,
+    id: randomId(),
+    lastsaved: now,
+    size: 0,
+    name: name || (manifest && manifest.name) || 'converted',
+    slotIndex: 0,
+    workspaceX: 183,
+    workspaceY: 632,
+    zoomLevel: 0.5,
+    hardware: hw ? { python: hw } : {},
+    state: { canvasDrawerTab: 'consoleTab', canvasDrawerOpen: true, playMode: 'download' },
+    extraFiles: [],
+    lastConnectedHubType: (manifest && manifest.lastConnectedHubType) || 'flipper'
+  };
+  const body = { main: source };
+  const iconBytes = icon && icon.length ? icon : TE.encode(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44"><rect width="44" height="44" rx="8" fill="#3990EF"/><path d="M14 12h9a7 7 0 0 1 0 14h-4v6h-5V12zm5 5v4h4a2 2 0 0 0 0-4h-4z" fill="#0d1622"/></svg>');
+  return makeZip([
+    { name: 'manifest.json', data: TE.encode(JSON.stringify(out)) },
+    { name: 'projectbody.json', data: TE.encode(JSON.stringify(body)) },
+    { name: 'icon.svg', data: iconBytes }
+  ]);
+}
+
+/* ============================================================
+   積木 → Python 產生器
+   ============================================================ */
+
+const PY_KEYWORDS = new Set(('False None True and as assert async await break class continue def del elif else except ' +
+  'finally for from global if import in is lambda nonlocal not or pass raise return try while with yield').split(' '));
+
+const RESERVED = new Set(['motor', 'motor_pair', 'color', 'color_sensor', 'distance_sensor', 'force_sensor',
+  'runloop', 'hub', 'port', 'light_matrix', 'math', 'random', 'main', 'device', 'orientation', 'color_matrix']);
+
+function pyIdent(raw, fallback = 'p') {
+  let s = String(raw == null ? '' : raw).trim();
+  s = s.replace(/[^0-9A-Za-z_\u4e00-\u9fff]/g, '_');
+  if (!s) s = fallback;
+  if (/^[0-9]/.test(s)) s = '_' + s;
+  if (PY_KEYWORDS.has(s)) s = s + '_';
+  return s;
+}
+
+// 顏色常數（SPIKE color 模組：0=黑 1=洋紅 2=紫 3=藍 4=天藍 5=綠松 6=綠 7=黃 8=橙 9=紅 10=白 -1=未知）
+const COLOR_NAMES = ['BLACK', 'MAGENTA', 'PURPLE', 'BLUE', 'AZURE', 'TURQUOISE', 'GREEN', 'YELLOW', 'ORANGE', 'RED', 'WHITE'];
+function colorConst(v) {
+  const n = Number(v);
+  if (n === -1 || isNaN(n)) return 'color.UNKNOWN';
+  if (n >= 0 && n < COLOR_NAMES.length) return 'color.' + COLOR_NAMES[n];
+  return String(n);
+}
+
+class Gen {
+  constructor(project, opts = {}) {
+    this.opts = Object.assign({ comments: true, preamble: true }, opts);
+    this.blocks = {};
+    this.targets = (project.targets || []).filter(t => !t.isStage);
+    for (const t of this.targets) for (const [id, b] of Object.entries(t.blocks || {})) this.blocks[id] = b;
+    this.warnings = [];
+    this.mods = new Set();
+    this.helpers = new Set();
+    this.vars = {};        // 原始變數名 → py 名
+    this.procs = {};       // proccode → {pyName, args:[{name,pyName,id}], blockId}
+    this.paramStack = [];  // 目前函式的參數表
+    this.curGlobals = null;
+    this.pair = ['port.A', 'port.B'];
+    this.pairKnown = false;
+    this.unsupported = new Map();
+    this.stats = { scripts: 0, procs: 0, blocks: 0, supported: 0 };
+    this.varInit = [];   // [{py, value}]
+    for (const t of this.targets) {
+      for (const v of Object.values(t.variables || {})) {
+        const orig = v[0];
+        let py = pyIdent(orig, 'var');
+        if (RESERVED.has(py)) py = py + '_v';
+        let i = 2, base = py;
+        while (Object.values(this.vars).includes(py)) py = base + '_' + (i++);
+        this.vars[orig] = py;
+        const val = v[1];
+        const lit = (typeof val === 'number') ? String(val)
+          : (/^-?\d+(\.\d+)?$/.test(String(val).trim()) && String(val).trim() !== '') ? String(val).trim()
+          : JSON.stringify(String(val == null ? '' : val));
+        this.varInit.push({ py, value: lit });
+      }
+    }
+  }
+
+  warn(msg) { if (!this.warnings.includes(msg)) this.warnings.push(msg); }
+  bad(opcode) {
+    const n = (this.unsupported.get(opcode) || 0) + 1;
+    this.unsupported.set(opcode, n);
+  }
+  use(mod) { this.mods.add(mod); }
+
+  /* --- 基本工具 --- */
+  blk(id) { return id ? this.blocks[id] : null; }
+
+  // 讀輸入：回傳 {kind:'block',id} | {kind:'lit',value,type} | {kind:'var',name} | null
+  readInput(inp) {
+    if (!Array.isArray(inp)) return null;
+    let d = inp[1];
+    if (d === null || d === undefined) d = inp.length > 2 ? inp[2] : null;
+    if (d === null || d === undefined) return null;
+    if (Array.isArray(d)) {
+      const t = d[0];
+      if (t === 12) return { kind: 'var', name: d[1] };
+      if (t === 13) return { kind: 'list', name: d[1] };
+      return { kind: 'lit', value: d[1], type: t };
+    }
+    return { kind: 'block', id: d };
+  }
+
+  // 取欄位值（純字串）
+  field(b, name) {
+    if (!b || !b.fields) return null;
+    if (b.fields[name]) return b.fields[name][0];
+    const k = Object.keys(b.fields)[0];
+    return k ? b.fields[k][0] : null;
+  }
+
+  // 下拉選單（port / 方向 / 顏色 / 單位）→ 原始字串
+  selector(inp) {
+    const r = this.readInput(inp);
+    if (!r) return null;
+    if (r.kind === 'lit') return String(r.value);
+    if (r.kind === 'block') {
+      const b = this.blk(r.id);
+      if (b && b.fields) {
+        const k = Object.keys(b.fields)[0];
+        if (k) return String(b.fields[k][0]);
+      }
+    }
+    return null;
+  }
+
+  portsOf(raw, fallback = []) {
+    if (raw == null) return fallback;
+    const letters = String(raw).replace(/[^A-F]/g, '').split('');
+    return letters.length ? letters.map(c => 'port.' + c) : fallback;
+  }
+
+  // 數字字面值
+  num(value) {
+    const s = String(value).trim();
+    if (/^-?\d+$/.test(s)) return s;
+    if (/^-?\d*\.\d+$/.test(s)) return s;
+    return s; // 交給 Python
+  }
+
+  /* --- 主流程 --- */
+  run() {
+    const order = [];
+    const procs = [];
+    const hats = [];
+    const orphans = new Map();
+    for (const [id, b] of Object.entries(this.blocks)) {
+      if (!b || !b.topLevel) continue;
+      this.stats.blocks++;
+      if (b.opcode === 'procedures_definition') procs.push(b);
+      else if (this.isHat(b.opcode)) hats.push(b);
+      else const_ignore(orphans, b.opcode);
+    }
+    function const_ignore(m, op) { m.set(op, (m.get(op) || 0) + 1); }
+
+    // 1) 先掃自訂積木，建立名稱表
+    for (const def of procs) {
+      const protoId = def.inputs && def.inputs.custom_block ? def.inputs.custom_block[1] : null;
+      const proto = this.blk(protoId);
+      if (!proto || !proto.mutation) continue;
+      const m = proto.mutation;
+      const proccode = m.proccode || '';
+      const names = safeJson(m.argumentnames, []);
+      const ids = safeJson(m.argumentids, []);
+      let pyName = pyIdent(proccode.replace(/%[sbn]/g, '').trim().split(/\s+/)[0] || 'procedure', 'procedure');
+      if (RESERVED.has(pyName) || PY_KEYWORDS.has(pyName)) pyName = pyName + '_proc';
+      let base = pyName, i = 2;
+      while (Object.values(this.procs).some(p => p.pyName === pyName)) pyName = base + '_' + (i++);
+      const args = names.map((n, idx) => ({ name: n, id: ids[idx], pyName: null }));
+      // 參數 Python 名稱
+      const used = new Set();
+      for (const a of args) {
+        let pn = pyIdent(a.name, 'arg');
+        if (/^_+$/.test(pn)) pn = 'arg' + (used.size + 1);
+        if (RESERVED.has(pn)) pn = 'a_' + pn;
+        let b2 = pn, k = 2;
+        while (used.has(pn)) pn = b2 + '_' + (k++);
+        used.add(pn);
+        a.pyName = pn;
+      }
+      this.procs[proccode] = { pyName, args, ids, blockId: def.id, def };
+      this.stats.procs++;
+    }
+
+    const defsOut = [];
+    for (const def of procs) {
+      const protoId = def.inputs && def.inputs.custom_block ? def.inputs.custom_block[1] : null;
+      const proto = this.blk(protoId);
+      if (!proto) continue;
+      const proccode = (proto.mutation && proto.mutation.proccode) || '';
+      const info = this.procs[proccode];
+      if (!info) continue;
+      this.paramStack.push(info);
+      this.curGlobals = new Set();
+      const body = this.stmtChain(def.next, 1);
+      const gl = [...this.curGlobals];
+      this.paramStack.pop();
+      const header = 'async def ' + info.pyName + '(' + info.args.map(a => a.pyName).join(', ') + '):';
+      const lines = [header];
+      if (gl.length) lines.push('    global ' + gl.join(', '));
+      lines.push(...this.ensureBody(body, 1));
+      if (this.opts.comments) defsOut.push('# 自訂積木：' + (proccode || info.pyName));
+      defsOut.push(...lines, '');
+    }
+
+    // 2) 帽子積木
+    const tasks = [];
+    let mainCount = 0;
+    for (const hat of hats) {
+      const isStart = hat.opcode === 'flipperevents_whenProgramStarts';
+      let name;
+      this.paramStack.push({ args: [] });
+      this.curGlobals = new Set();
+      let body = [];
+      if (isStart) {
+        body = this.stmtChain(hat.next, 1);
+      } else {
+        const trig = this.hatTrigger(hat);
+        if (trig) {
+          body = ['    while True:', '        await runloop.until(lambda: ' + trig + ')']
+            .concat(this.stmtChain(hat.next, 2));
+        } else {
+          this.warn('事件積木 ' + hat.opcode + ' 無法對應觸發條件，內容只保留在函式裡（不會自動執行）');
+          body = ['    # ⚠ 這個事件積木沒有可用的 Python 觸發條件，內容不會自動執行']
+            .concat(this.stmtChain(hat.next, 1));
+        }
+      }
+      const gl = [...this.curGlobals];
+      this.paramStack.pop();
+      const hasCode = body.some(l => { const t = l.trim(); return t !== '' && !t.startsWith('#'); });
+      if (!hasCode) continue;   // 空腳本（或只剩未支援註解）不輸出
+      this.stats.scripts++;
+      if (isStart) { mainCount++; name = mainCount === 1 ? 'main' : 'main_' + mainCount; }
+      else name = 'on_' + hat.opcode.replace(/^flipperevents_/, '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+      const lines = ['async def ' + name + '():'];
+      if (gl.length) lines.push('    global ' + gl.join(', '));
+      lines.push(...this.ensureBody(body, 1));
+      tasks.push({ name, lines, hat, auto: isStart || !!this.hatTrigger(hat) });
+    }
+
+    // 散落積木提醒
+    if (orphans.size) {
+      const desc = [...orphans.entries()].map(([op, n]) => op + '×' + n).join('、');
+      this.warn('有 ' + [...orphans.values()].reduce((a, b) => a + b, 0) + ' 個積木沒接在帽子下面（積木編輯器裡也不會執行），已略過：' + desc);
+    }
+
+    // 3) 組裝
+    const head = [];
+    const bodyOut = [];
+
+    if (this.opts.comments) head.push('# 由 llsp3 → Python 轉換器產生（SPIKE App 3 / MicroPython）');
+
+    bodyOut.push(...defsOut);
+
+    for (const t of tasks) {
+      if (this.opts.comments) bodyOut.push('# ' + (t.hat.opcode === 'flipperevents_whenProgramStarts' ? '當程式開始' : t.hat.opcode));
+      bodyOut.push(...t.lines, '');
+    }
+
+    const runTasks = tasks.filter(t => t.auto);
+    if (runTasks.length) {
+      bodyOut.push('runloop.run(' + runTasks.map(t => t.name + '()').join(', ') + ')');
+      this.use('runloop');
+    } else {
+      this.warn('找不到「當程式開始」積木，產出的檔案只有函式定義，不會自己跑。');
+      bodyOut.push('# ⚠ 沒有找到「當程式開始」積木，沒有自動啟動程式');
+    }
+
+    // 前置：import + 輔助
+    const imports = this.buildImports();
+    const preamble = this.buildPreamble();
+    const varDecl = this.varInit.length
+      ? (this.opts.comments ? ['# ---- 變數（Word Blocks 的變數是全域） ----'] : [])
+          .concat(this.varInit.map(v => v.py + ' = ' + v.value))
+      : [];
+    const code = [].concat(
+      imports,
+      imports.length ? [''] : [],
+      preamble,
+      preamble.length ? [''] : [],
+      varDecl,
+      varDecl.length ? [''] : [],
+      bodyOut
+    ).join('\n').replace(/\n{3,}/g, '\n\n') + '\n';
+
+    // 未支援統計
+    if (this.unsupported.size) {
+      for (const [op, n] of this.unsupported) this.warn('未支援積木 ' + op + '（' + n + ' 個），已在原位置留下註解');
+    }
+
+    return { code, warnings: this.warnings, modules: [...this.mods], pairKnown: this.pairKnown, stats: this.stats };
+  }
+
+  isHat(op) { return /^flipperevents_when/.test(op); }
+
+  hatTrigger(hat) {
+    // 盡力而為：能讀到條件的就轉成 lambda 條件
+    const port = this.selector(hat.inputs && hat.inputs.PORT);
+    if (hat.opcode === 'flipperevents_whenColor') {
+      const c = this.selector(hat.inputs && (hat.inputs.VALUE || hat.inputs.COLOR));
+      if (port && c != null) { this.use('color_sensor'); this.use('color'); this.use('port'); return 'color_sensor.color(port.' + port + ') == ' + colorConst(c); }
+    }
+    if (hat.opcode === 'flipperevents_whenPressed' || hat.opcode === 'flipperevents_whenButton') {
+      return null; // hub 按鈕 API 各家實作不同，不亂猜
+    }
+    return null;
+  }
+
+  buildImports() {
+    const out = [];
+    const need = this.mods;
+    const fromHub = [];
+    if (need.has('port')) fromHub.push('port');
+    if (need.has('light_matrix')) fromHub.push('light_matrix');
+    if (fromHub.length) out.push('from hub import ' + fromHub.join(', '));
+    if (need.has('hub_light') || need.has('hub_sound') || need.has('hub_button') || need.has('hub_motion')) out.push('import hub');
+    const mods = [];
+    for (const m of ['runloop', 'motor', 'motor_pair', 'color', 'color_sensor', 'distance_sensor', 'force_sensor', 'color_matrix']) {
+      if (need.has(m)) mods.push(m);
+    }
+    if (mods.length) out.push('import ' + mods.join(', '));
+    const std = [];
+    if (need.has('math')) std.push('import math');
+    if (need.has('random')) std.push('import random');
+    out.push(...std);
+    return out;
+  }
+
+  buildPreamble() {
+    const out = [];
+    if (this.helpers.has('speed')) {
+      out.push('# ---- 轉換輔助：Word Blocks 的「設定馬達速度」沒有對應 API，這裡自己記 ----');
+      out.push('_speeds = {}  # 埠 → 速度（deg/s，Word Blocks 的 % × 10）');
+      out.push('');
+      out.push('def _set_speed(ports, pct):');
+      out.push('    for p in ports:');
+      out.push('        _speeds[p] = int(pct * 10)');
+      out.push('');
+      out.push('def _speed_of(p):');
+      out.push('    return _speeds.get(p, 1000)  # 沒設定過就當 100 %');
+    }
+    if (this.helpers.has('accel')) {
+      out.push('');
+      out.push('_accels = {}  # 埠 → 加速度（deg/s²）');
+      out.push('');
+      out.push('def _set_accel(ports, acc):');
+      out.push('    for p in ports:');
+      out.push('        _accels[p] = int(acc)');
+      out.push('');
+      out.push('def _accel_of(p):');
+      out.push('    return _accels.get(p, 1000)');
+    }
+    if (this.helpers.has('stopmethod')) {
+      out.push('');
+      out.push('_stops = {}  # 埠 → 停止方式（motor.COAST / BRAKE / HOLD）');
+      out.push('');
+      out.push('def _set_stop(ports, method):');
+      out.push('    for p in ports:');
+      out.push('        _stops[p] = method');
+    }
+    return out;
+  }
+
+  /* --- 語句鏈 --- */
+  stmtChain(id, depth) {
+    const out = [];
+    let cur = id, guard = 0;
+    while (cur && guard++ < 5000) {
+      const b = this.blk(cur);
+      if (!b) break;
+      this.stats.blocks++;
+      out.push(...this.stmt(b, depth));
+      cur = b.next;
+    }
+    return out;
+  }
+
+  indent(depth) { return '    '.repeat(depth); }
+
+  // 子堆疊
+  substack(b, name, depth) {
+    const inp = b.inputs && b.inputs[name];
+    if (!inp) return [];
+    const r = this.readInput(inp);
+    if (!r || r.kind !== 'block') return [];
+    return this.stmtChain(r.id, depth);
+  }
+
+  hasAwait(lines) { return lines.some(l => /\bawait\b/.test(l)); }
+
+  // 區塊裡若只有註解/空白，Python 會語法錯誤 → 補 pass
+  ensureBody(lines, depth) {
+    const hasCode = lines.some(l => {
+      const t = l.trim();
+      return t !== '' && !t.startsWith('#');
+    });
+    return hasCode ? lines : lines.concat([this.indent(depth) + 'pass']);
+  }
+
+  /* --- 單一語句 --- */
+  stmt(b, depth) {
+    const pad = this.indent(depth);
+    const op = b.opcode;
+    const L = (...ls) => ls.map(l => l === '' ? '' : pad + l);
+    const expr = id => this.exprId(id);
+
+    switch (op) {
+      /* ---- 控制 ---- */
+      case 'control_wait': {
+        this.use('runloop');
+        const d = this.readInputStr(b.inputs.DURATION);
+        const ms = /^-?\d*\.?\d+$/.test(d) ? String(Math.round(Number(d) * 1000)) : 'int(' + d + ' * 1000)';
+        return L('await runloop.sleep_ms(' + ms + ')');
+      }
+      case 'control_wait_until': {
+        this.use('runloop');
+        return L('while not (' + expr(b.inputs.CONDITION) + '):', '    await runloop.sleep_ms(10)');
+      }
+      case 'control_repeat_until': {
+        const cond = expr(b.inputs.CONDITION);
+        const body = this.substack(b, 'SUBSTACK', depth + 1);
+        if (!this.hasAwait(body)) body.push(this.indent(depth + 1) + 'await runloop.sleep_ms(1)');
+        this.use('runloop');
+        return [pad + 'while not (' + cond + '):', ...this.ensureBody(body, depth + 1)];
+      }
+      case 'control_repeat': {
+        const n = expr(b.inputs.TIMES);
+        const body = this.substack(b, 'SUBSTACK', depth + 1);
+        return [pad + 'for _ in range(int(' + n + ')):', ...this.ensureBody(body, depth + 1)];
+      }
+      case 'control_forever': {
+        const body = this.substack(b, 'SUBSTACK', depth + 1);
+        if (!this.hasAwait(body)) body.push(this.indent(depth + 1) + 'await runloop.sleep_ms(1)');
+        this.use('runloop');
+        return [pad + 'while True:', ...this.ensureBody(body, depth + 1)];
+      }
+      case 'control_if': {
+        const body = this.substack(b, 'SUBSTACK', depth + 1);
+        return [pad + 'if ' + expr(b.inputs.CONDITION) + ':', ...this.ensureBody(body, depth + 1)];
+      }
+      case 'control_if_else': {
+        const t = this.substack(b, 'SUBSTACK', depth + 1);
+        const f = this.substack(b, 'SUBSTACK2', depth + 1);
+        return [
+          pad + 'if ' + expr(b.inputs.CONDITION) + ':',
+          ...this.ensureBody(t, depth + 1),
+          pad + 'else:',
+          ...this.ensureBody(f, depth + 1)
+        ];
+      }
+      case 'control_stop':
+        this.bad(op);
+        return L('# ⚠ 未支援：停止程式（Python API 沒有對應函式，可改成 return）');
+      case 'flippercontrol_stop': case 'flippercontrol_stopOtherStacks':
+        this.bad(op);
+        return L('# ⚠ 未支援：' + op + '（Python API 沒有對應函式）');
+
+      /* ---- 變數 ---- */
+      case 'data_setvariableto': {
+        const name = this.field(b, 'VARIABLE');
+        const py = this.varPy(name);
+        if (this.curGlobals) this.curGlobals.add(py);
+        return L(py + ' = ' + expr(b.inputs.VALUE));
+      }
+      case 'data_changevariableby': {
+        const name = this.field(b, 'VARIABLE');
+        const py = this.varPy(name);
+        if (this.curGlobals) this.curGlobals.add(py);
+        return L(py + ' += ' + expr(b.inputs.VALUE));
+      }
+
+      /* ---- 自訂積木呼叫 ---- */
+      case 'procedures_call': {
+        const m = b.mutation || {};
+        const info = this.procs[m.proccode];
+        if (!info) {
+          this.bad(op);
+          return L('# ⚠ 找不到自訂積木定義：' + (m.proccode || '?'));
+        }
+        const ids = info.ids.length ? info.ids : safeJson(m.argumentids, []);
+        const args = ids.map((aid, i) => {
+          const raw = b.inputs && b.inputs[aid] ? expr(b.inputs[aid]) : (info.args[i] ? info.args[i].pyName : '0');
+          return raw;
+        });
+        return L('await ' + info.pyName + '(' + args.join(', ') + ')');
+      }
+
+      /* ---- 馬達（flippermotor） ---- */
+      case 'flippermotor_motorTurnForDirection': {
+        this.use('motor');
+        const portRaw = this.selector(b.inputs.PORT);
+        const ports = this.portsOf(portRaw, ['port.A']);
+        const unit = this.field(b, 'UNIT') || 'degrees';
+        const dir = this.selector(b.inputs.DIRECTION) || 'clockwise';
+        const sign = dir === 'counterclockwise' ? -1 : 1;
+        const v = expr(b.inputs.VALUE);
+        const out = [];
+        for (const p of ports) {
+          if (unit === 'seconds') {
+            out.push(pad + 'await motor.run_for_time(' + p + ', int(' + v + ' * 1000), ' + (sign < 0 ? '-' : '') + this.speedExpr(p, sign) + ')');
+          } else if (unit === 'rotations') {
+            out.push(pad + 'await motor.run_for_degrees(' + p + ', ' + sign + ' * (' + v + ') * 360, ' + this.speedArg(p) + ')');
+          } else {
+            out.push(pad + 'await motor.run_for_degrees(' + p + ', ' + (sign < 0 ? '-(' + v + ')' : v) + ', ' + this.speedArg(p) + ')');
+          }
+        }
+        return out;
+      }
+      case 'flippermotor_motorGoDirectionToPosition': {
+        this.use('motor');
+        const ports = this.portsOf(this.selector(b.inputs.PORT), ['port.A']);
+        const pos = expr(b.inputs.POSITION || b.inputs.VALUE);
+        const dir = (this.selector(b.inputs.DIRECTION) || 'clockwise') === 'counterclockwise' ? 'motor.COUNTERCLOCKWISE' : 'motor.CLOCKWISE';
+        return ports.map(p => pad + 'await motor.run_to_relative_position(' + p + ', ' + pos + ', ' + this.speedArg(p, true) + ', direction=' + dir + ')');
+      }
+      case 'flippermotor_motorStartDirection': {
+        this.use('motor');
+        const ports = this.portsOf(this.selector(b.inputs.PORT), ['port.A']);
+        const sign = (this.selector(b.inputs.DIRECTION) || 'clockwise') === 'counterclockwise' ? -1 : 1;
+        return ports.map(p => pad + 'motor.run(' + p + ', ' + (sign < 0 ? '-1 * ' : '') + this.speedArg(p) + ')');
+      }
+      case 'flippermotor_motorStop': {
+        this.use('motor');
+        const ports = this.portsOf(this.selector(b.inputs.PORT), ['port.A']);
+        return ports.map(p => pad + 'motor.stop(' + p + (this.helpers.has('stopmethod') ? ', stop=_stops.get(' + p + ', motor.BRAKE)' : '') + ')');
+      }
+      case 'flippermotor_motorSetSpeed': {
+        this.use('motor');
+        const ports = this.portsOf(this.selector(b.inputs.PORT), ['port.A']);
+        const v = expr(b.inputs.SPEED);
+        this.helpers.add('speed');
+        return [pad + '_set_speed([' + ports.join(', ') + '], ' + v + ')'];
+      }
+
+      /* ---- 更多馬達（flippermoremotor） ---- */
+      case 'flippermoremotor_motorStartPower': {
+        this.use('motor');
+        const ports = this.portsOf(this.selector(b.inputs.PORT), ['port.A']);
+        const pw = expr(b.inputs.POWER);
+        return ports.map((p, i) => pad + 'motor.set_duty_cycle(' + p + ', ' + (ports.length > 1 ? 'int(' + pw + ')' : 'int(' + pw + ')') + ')');
+      }
+      case 'flippermoremotor_motorGoToRelativePosition': {
+        this.use('motor');
+        const ports = this.portsOf(this.selector(b.inputs.PORT), ['port.A']);
+        const pos = expr(b.inputs.POSITION || b.inputs.VALUE);
+        return ports.map(p => pad + 'await motor.run_to_relative_position(' + p + ', ' + pos + ', ' + this.speedArg(p, true) + ')');
+      }
+      case 'flippermoremotor_motorSetDegreeCounted': {
+        this.use('motor');
+        const ports = this.portsOf(this.selector(b.inputs.PORT), ['port.A']);
+        const v = b.inputs && b.inputs.VALUE ? expr(b.inputs.VALUE) : '0';
+        return ports.map(p => pad + 'motor.reset_relative_position(' + p + ', ' + v + ')');
+      }
+      case 'flippermoremotor_motorSetAcceleration': {
+        this.use('motor');
+        const ports = this.portsOf(this.selector(b.inputs.PORT), ['port.A']);
+        const v = expr(b.inputs.ACCELERATION || b.inputs.VALUE);
+        this.helpers.add('accel');
+        return [pad + '_set_accel([' + ports.join(', ') + '], ' + v + ')'];
+      }
+      case 'flippermoremotor_motorSetStopMethod': {
+        const ports = this.portsOf(this.selector(b.inputs.PORT), ['port.A']);
+        const raw = String(this.selector(b.inputs.STOP || b.inputs.METHOD) || 'brake').toLowerCase();
+        const map = { brake: 'motor.BRAKE', coast: 'motor.COAST', hold: 'motor.HOLD' };
+        this.helpers.add('stopmethod');
+        this.use('motor');
+        return [pad + '_set_stop([' + ports.join(', ') + '], ' + (map[raw] || 'motor.BRAKE') + ')'];
+      }
+      case 'flippermoremotor_motorTurnForSpeed': {
+        this.use('motor');
+        const ports = this.portsOf(this.selector(b.inputs.PORT), ['port.A']);
+        const v = expr(b.inputs.VALUE || b.inputs.DEGREES);
+        const sp = expr(b.inputs.SPEED || b.inputs.POWER);
+        return ports.map(p => pad + 'await motor.run_for_degrees(' + p + ', ' + v + ', int(' + sp + ' * 10))');
+      }
+
+      /* ---- 移動（底盤） ---- */
+      case 'flippermove_setMovementPair': {
+        this.use('motor_pair'); this.use('port');
+        const ports = this.portsOf(this.selector(b.inputs.PAIR), ['port.A', 'port.B']);
+        this.pair = [ports[0] || 'port.A', ports[1] || 'port.B'];
+        this.pairKnown = true;
+        return [pad + 'motor_pair.pair(motor_pair.PAIR_1, ' + this.pair[0] + ', ' + this.pair[1] + ')'];
+      }
+      case 'flippermove_stopMove': {
+        this.use('motor_pair');
+        return [pad + 'motor_pair.stop(motor_pair.PAIR_1)'];
+      }
+      case 'flippermoremove_startDualSpeed': {
+        this.use('motor_pair');
+        if (!this.pairKnown) this.warn('「以左右速度開始移動」前面沒有「設定移動馬達」，已假設底盤是 A / B。');
+        const l = expr(b.inputs.LEFT), r = expr(b.inputs.RIGHT);
+        return [pad + 'motor_pair.move_tank(motor_pair.PAIR_1, int(' + l + ' * 10), int(' + r + ' * 10))'];
+      }
+      case 'flippermoremove_startDualPower': {
+        this.use('motor_pair'); this.use('motor');
+        if (!this.pairKnown) this.warn('「以左右功率開始移動」前面沒有「設定移動馬達」，已假設底盤是 A / B。');
+        const l = expr(b.inputs.LEFT), r = expr(b.inputs.RIGHT);
+        return [
+          pad + '# 以左右功率（%）啟動，右輪反向補正等同 motor_pair 的極性慣例',
+          pad + 'motor.set_duty_cycle(' + this.pair[0] + ', int(' + l + '))',
+          pad + 'motor.set_duty_cycle(' + this.pair[1] + ', int(-(' + r + ')))'
+        ];
+      }
+      case 'flippermove_move': {
+        this.use('motor_pair');
+        const dist = expr(b.inputs.VALUE || b.inputs.DISTANCE || b.inputs.DURATION);
+        const unit = String(this.selector(b.inputs.UNIT) || 'cm').toLowerCase();
+        const dirRaw = this.selector(b.inputs.DIRECTION);
+        const sign = dirRaw === 'backward' || dirRaw === 'backwards' ? -1 : 1;
+        this.warn('「移動」積木依常見參數（距離 / 單位 / 方向）轉換，輪徑設定請自行確認每公分對應角度。');
+        const steer = b.inputs.STEERING ? expr(b.inputs.STEERING) : '0';
+        if (unit === 'seconds' || unit === 'time') {
+          return [pad + 'await motor_pair.move_for_time(motor_pair.PAIR_1, int(' + dist + ' * 1000), ' + steer + ', velocity=' + (sign < 0 ? '-' : '') + this.speedExpr(null, 1) + ')'];
+        }
+        const degs = unit === 'rotations'
+          ? sign + ' * int(' + dist + ' * 360)'
+          : sign + ' * int(' + dist + ' * 360 / (math.pi * 5.6))  # 56 mm 輪、每公分角度換算，輪徑不同請自行調整';
+        this.use('math');
+        return [pad + 'await motor_pair.move_for_degrees(motor_pair.PAIR_1, ' + degs + ', ' + steer + ', velocity=' + this.speedExpr(null, 1) + ')'];
+      }
+      case 'flippermove_startMove': case 'flippermove_startSteer': case 'flippermove_steer': {
+        this.use('motor_pair');
+        const steer = b.inputs.STEERING ? expr(b.inputs.STEERING) : (b.inputs.VALUE ? expr(b.inputs.VALUE) : '0');
+        return [pad + 'motor_pair.move(motor_pair.PAIR_1, ' + steer + ', velocity=1000)'];
+      }
+
+      /* ---- 感測器 ---- */
+      case 'flippersensors_resetYaw':
+        this.use('hub_motion');
+        return [pad + 'hub.motion_sensor.reset_yaw_angle()'];
+      case 'flippersensors_resetTimer':
+        this.bad(op);
+        return [pad + '# ⚠ 未支援：重設計時器（SPIKE 3 Python 沒有計時器 API）'];
+      case 'flippermoresensors_setOrientation':
+        this.bad(op);
+        return [pad + '# ⚠ 未支援：設定姿態基準'];
+
+      /* ---- 聲音 / 燈 ---- */
+      case 'flippersound_beep':
+        this.use('hub_sound');
+        return [pad + 'hub.sound.beep(' + (b.inputs.NOTE ? expr(b.inputs.NOTE) : '60') + ')'];
+      case 'flippersound_beepForTime': {
+        this.use('hub_sound');
+        const note = b.inputs.NOTE ? expr(b.inputs.NOTE) : '60';
+        const ms = b.inputs.DURATION || b.inputs.VALUE ? expr(b.inputs.DURATION || b.inputs.VALUE) : '500';
+        return [pad + 'await hub.sound.beep(' + note + ', int(' + ms + '), 100)'];
+      }
+      case 'flippersound_stopSound':
+        this.use('hub_sound');
+        return [pad + 'hub.sound.stop()'];
+      case 'flippersound_playSound': case 'flippersound_playSoundUntilDone':
+        this.bad(op);
+        return [pad + '# ⚠ 未支援：播放音效檔（轉換器不搬 .wav，請自行用 hub.sound 或 light_matrix 呈現）'];
+
+      case 'flipperdisplay_ledMatrixText': case 'flipperlight_lightDisplayText': {
+        this.use('light_matrix');
+        const txt = b.inputs.TEXT || b.inputs.VALUE ? expr(b.inputs.TEXT || b.inputs.VALUE) : '"Hi!"';
+        const unit = this.selector(b.inputs.UNIT);
+        if (unit && /sec|time/i.test(String(unit))) {
+          const v = b.inputs.DURATION || b.inputs.VALUE2 ? expr(b.inputs.DURATION || b.inputs.VALUE2) : '1';
+          return [pad + 'await light_matrix.write(' + txt + ')  # 原本有時間限制，write 會等字跑完'];
+        }
+        return [pad + 'await light_matrix.write(' + txt + ')'];
+      }
+      case 'flipperdisplay_ledMatrixOff': case 'flipperlight_lightDisplayOff':
+        this.use('light_matrix');
+        return [pad + 'light_matrix.clear()'];
+
+      default:
+        this.bad(op);
+        return [pad + '# ⚠ 未支援積木：' + op];
+    }
+  }
+
+  /* --- 運算式 --- */
+  exprId(inp) {
+    const r = this.readInput(inp);
+    if (!r) return '0';
+    if (r.kind === 'lit') return this.lit(r);
+    if (r.kind === 'var') return this.varPy(r.name);
+    if (r.kind === 'list') { this.bad('list'); return '[]'; }
+    const b = this.blk(r.id);
+    if (!b) return '0';
+    return this.exprBlock(b);
+  }
+
+  readInputStr(inp) {
+    const r = this.readInput(inp);
+    if (!r) return '0';
+    if (r.kind === 'lit') return String(r.value);
+    if (r.kind === 'var') return this.varPy(r.name);
+    const b = this.blk(r.id);
+    return b ? this.exprBlock(b) : '0';
+  }
+
+  lit(r) {
+    const v = r.value;
+    if (v === '' || v === null || v === undefined) return '""';
+    const s = String(v);
+    if (/^-?\d+(\.\d+)?$/.test(s.trim())) return s.trim();
+    if (r.type === 4 || r.type === 5 || r.type === 6 || r.type === 7 || r.type === 8) return s;
+    return JSON.stringify(s);
+  }
+
+  varPy(name) {
+    if (name == null) return 'var';
+    if (this.vars[name]) return this.vars[name];
+    // 可能是參數
+    for (let i = this.paramStack.length - 1; i >= 0; i--) {
+      const p = this.paramStack[i];
+      const hit = (p.args || []).find(a => a.name === name);
+      if (hit) return hit.pyName;
+    }
+    const py = pyIdent(name, 'var');
+    this.vars[name] = py;
+    return py;
+  }
+
+  speedArg(p, positional = false) {
+    if (this.helpers.has('speed') && p) return '_speed_of(' + p + ')';
+    return '1000';
+  }
+  speedExpr(p, sign) {
+    if (this.helpers.has('speed') && p) return '_speed_of(' + p + ')';
+    return '1000';
+  }
+
+  exprBlock(b) {
+    const op = b.opcode;
+    const E = inp => this.exprId(inp);
+    const op2 = (sym, a, c) => '(' + E(b.inputs[a]) + ' ' + sym + ' ' + E(b.inputs[c]) + ')';
+    switch (op) {
+      case 'math_number': case 'math_integer': case 'math_whole_number': case 'math_positive_number': {
+        const v = b.fields.NUM ? b.fields.NUM[0] : '0';
+        return /^-?\d+(\.\d+)?$/.test(String(v)) ? String(v) : JSON.stringify(String(v));
+      }
+      case 'text': return JSON.stringify(b.fields.TEXT ? b.fields.TEXT[0] : '');
+      case 'operator_add': return op2('+', 'NUM1', 'NUM2');
+      case 'operator_subtract': {
+        const raw1 = (b.inputs.NUM1 && b.inputs.NUM1[1] && Array.isArray(b.inputs.NUM1[1])) ? String(b.inputs.NUM1[1][1]) : null;
+        if (raw1 !== null && Number(raw1) === 0) return '(-' + E(b.inputs.NUM2) + ')';
+        return op2('-', 'NUM1', 'NUM2');
+      }
+      case 'operator_multiply': return op2('*', 'NUM1', 'NUM2');
+      case 'operator_divide': return op2('/', 'NUM1', 'NUM2');
+      case 'operator_mod': return op2('%', 'NUM1', 'NUM2');
+      case 'operator_gt': return op2('>', 'OPERAND1', 'OPERAND2');
+      case 'operator_lt': return op2('<', 'OPERAND1', 'OPERAND2');
+      case 'operator_equals': return op2('==', 'OPERAND1', 'OPERAND2');
+      case 'operator_and': return op2('and', 'OPERAND1', 'OPERAND2');
+      case 'operator_or': return op2('or', 'OPERAND1', 'OPERAND2');
+      case 'operator_not': return '(not ' + E(b.inputs.OPERAND) + ')';
+      case 'operator_random': {
+        this.use('random');
+        return 'random.randint(int(' + E(b.inputs.FROM) + '), int(' + E(b.inputs.TO) + '))';
+      }
+      case 'operator_round': return 'round(' + E(b.inputs.NUM) + ')';
+      case 'operator_join': return '(str(' + E(b.inputs.STRING1) + ') + str(' + E(b.inputs.STRING2) + '))';
+      case 'operator_length': return 'len(str(' + E(b.inputs.STRING) + '))';
+      case 'operator_letter_of': return 'str(' + E(b.inputs.STRING) + ')[int(' + E(b.inputs.LETTER) + ') - 1]';
+      case 'operator_contains': return '(str(' + E(b.inputs.STRING2) + ') in str(' + E(b.inputs.STRING1) + '))';
+      case 'operator_mathop': {
+        const fn = (b.fields.OPERATOR || [''])[0];
+        const x = E(b.inputs.NUM);
+        this.use('math');
+        const deg = v => 'math.radians(' + v + ')';
+        switch (fn) {
+          case 'abs': return 'abs(' + x + ')';
+          case 'floor': return 'math.floor(' + x + ')';
+          case 'ceiling': return 'math.ceil(' + x + ')';
+          case 'sqrt': return 'math.sqrt(' + x + ')';
+          case 'sin': return 'math.sin(' + deg(x) + ')';
+          case 'cos': return 'math.cos(' + deg(x) + ')';
+          case 'tan': return 'math.tan(' + deg(x) + ')';
+          case 'asin': return 'math.degrees(math.asin(' + x + '))';
+          case 'acos': return 'math.degrees(math.acos(' + x + '))';
+          case 'atan': return 'math.degrees(math.atan(' + x + '))';
+          case 'ln': return 'math.log(' + x + ')';
+          case 'log': return 'math.log10(' + x + ')';
+          case 'e ^': return 'math.exp(' + x + ')';
+          case '10 ^': return '(10 ** (' + x + '))';
+          default: return x;
+        }
+      }
+      case 'data_variable': return this.varPy((b.fields.VARIABLE || [])[0]);
+      case 'argument_reporter_string_number': case 'argument_reporter_boolean': {
+        const name = (b.fields.VALUE || [''])[0];
+        return this.varPy(name);
+      }
+
+      /* 馬達回報 */
+      case 'flippermoremotor_position': {
+        this.use('motor');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.A'])[0];
+        return 'motor.relative_position(' + p + ')';
+      }
+      case 'flippermotor_absolutePosition': {
+        this.use('motor');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.A'])[0];
+        return 'motor.absolute_position(' + p + ')';
+      }
+      case 'flippermotor_speed': {
+        this.use('motor');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.A'])[0];
+        return 'motor.velocity(' + p + ')';
+      }
+      case 'flippermoremotor_power': {
+        this.use('motor');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.A'])[0];
+        return 'motor.get_duty_cycle(' + p + ')';
+      }
+
+      /* 感測器回報 */
+      case 'flippersensors_reflectivity': {
+        this.use('color_sensor'); this.use('port');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.C'])[0];
+        return 'color_sensor.reflection(' + p + ')';
+      }
+      case 'flippersensors_color': {
+        this.use('color_sensor'); this.use('port');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.C'])[0];
+        return 'color_sensor.color(' + p + ')';
+      }
+      case 'flippersensors_rawColor': case 'flippermoresensors_rawColor': {
+        this.use('color_sensor'); this.use('port');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.C'])[0];
+        return 'color_sensor.rgbi(' + p + ')';
+      }
+      case 'flippersensors_isColor': {
+        this.use('color_sensor'); this.use('color'); this.use('port');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.C'])[0];
+        const c = this.selector(b.inputs.VALUE);
+        return '(color_sensor.color(' + p + ') == ' + colorConst(c) + ')';
+      }
+      case 'flippersensors_isReflectivity': {
+        this.use('color_sensor'); this.use('port');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.C'])[0];
+        const cmp = (b.fields.COMPARATOR || ['<'])[0];
+        return '(color_sensor.reflection(' + p + ') ' + cmp + ' ' + E(b.inputs.VALUE) + ')';
+      }
+      case 'flippersensors_distance': {
+        this.use('distance_sensor'); this.use('port');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.D'])[0];
+        return 'distance_sensor.distance(' + p + ')';
+      }
+      case 'flippersensors_isDistance': {
+        this.use('distance_sensor'); this.use('port');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.D'])[0];
+        const cmp = (b.fields.COMPARATOR || ['<'])[0];
+        return '(distance_sensor.distance(' + p + ') ' + cmp + ' ' + (b.inputs.VALUE ? E(b.inputs.VALUE) : '0') + ')';
+      }
+      case 'flippersensors_force': {
+        this.use('force_sensor'); this.use('port');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.A'])[0];
+        return 'force_sensor.force(' + p + ')';
+      }
+      case 'flippersensors_isPressed': {
+        this.use('force_sensor'); this.use('port');
+        const p = this.portsOf(this.selector(b.inputs.PORT), ['port.A'])[0];
+        return 'force_sensor.pressed(' + p + ')';
+      }
+      case 'flippermove_movementSpeed':
+        this.bad(op);
+        return '0  # ⚠ 未支援：移動速度';
+      default:
+        this.bad(op);
+        return '0';
+    }
+  }
+}
+
+function safeJson(s, fallback) {
+  if (Array.isArray(s)) return s;
+  if (typeof s !== 'string') return fallback;
+  try { return JSON.parse(s); } catch (e) { return fallback; }
+}
+
+function generate(project, opts) {
+  return new Gen(project, opts).run();
+}
+/* ============================================================
+   反向：SPIKE 3 MicroPython → Word Blocks（scratch.sb3）
+   只認得 SPIKE 3 官方 API 的呼叫；其他行會列在「轉換提醒」。
+   ============================================================ */
+
+/* ---------- 文字工具 ---------- */
+function stripPyComment(line) {
+  let inStr = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (inStr) {
+      if (c === '\\') { i++; continue; }
+      if (c === inStr) inStr = null;
+    } else if (c === '"' || c === "'") inStr = c;
+    else if (c === '#') return line.slice(0, i);
+  }
+  return line;
+}
+
+function bracketBalance(s) {
+  let depth = 0, inStr = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) {
+      if (c === '\\') { i++; continue; }
+      if (c === inStr) inStr = null;
+      continue;
+    }
+    if (c === '"' || c === "'") inStr = c;
+    else if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth--;
+  }
+  return { depth, inStr };
+}
+
+function logicalLines(src) {
+  const raw = src.replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let buf = null;
+  for (const line of raw) {
+    const noComment = stripPyComment(line);
+    if (!noComment.trim()) continue;
+    if (buf === null) {
+      const indent = noComment.length - noComment.trimStart().length;
+      buf = { indent, text: noComment.trim() };
+    } else {
+      buf.text += ' ' + noComment.trim();
+    }
+    const bal = bracketBalance(buf.text);
+    if (bal.depth <= 0 && !bal.inStr && !/[,\\]$/.test(buf.text)) {
+      out.push(buf);
+      buf = null;
+    }
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
+/* ---------- 運算式 parser（Python 子集） ---------- */
+function pyTokens(s) {
+  const toks = [];
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (/\s/.test(c)) { i++; continue; }
+    if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(s[i + 1] || ''))) {
+      let j = i;
+      while (j < s.length && /[0-9._]/.test(s[j])) j++;
+      toks.push({ t: 'num', v: s.slice(i, j) });
+      i = j; continue;
+    }
+    if (c === '"' || c === "'") {
+      let j = i + 1, out = '';
+      while (j < s.length && s[j] !== c) { out += s[j] === '\\' ? s[++j] : s[j]; j++; }
+      toks.push({ t: 'str', v: out });
+      i = j + 1; continue;
+    }
+    if (/[A-Za-z_\u4e00-\u9fff]/.test(c)) {
+      let j = i;
+      while (j < s.length && /[A-Za-z0-9_\u4e00-\u9fff]/.test(s[j])) j++;
+      toks.push({ t: 'name', v: s.slice(i, j) });
+      i = j; continue;
+    }
+    const three = s.slice(i, i + 2);
+    if (['==', '!=', '<=', '>=', '//', '**'].includes(three)) { toks.push({ t: 'op', v: three }); i += 2; continue; }
+    toks.push({ t: 'op', v: c });
+    i++;
+  }
+  return toks;
+}
+
+function parsePyExpr(src) {
+  const toks = pyTokens(src);
+  let p = 0;
+  const peek = () => toks[p];
+  const eat = v => { if (toks[p] && toks[p].v === v) { p++; return true; } return false; };
+
+  function parseOr() {
+    let l = parseAnd();
+    while (peek() && peek().t === 'name' && peek().v === 'or') { p++; l = { t: 'bool', op: 'or', l, r: parseAnd() }; }
+    return l;
+  }
+  function parseAnd() {
+    let l = parseNot();
+    while (peek() && peek().t === 'name' && peek().v === 'and') { p++; l = { t: 'bool', op: 'and', l, r: parseNot() }; }
+    return l;
+  }
+  function parseNot() {
+    if (peek() && peek().t === 'name' && peek().v === 'not') { p++; return { t: 'not', e: parseNot() }; }
+    return parseCmp();
+  }
+  function parseCmp() {
+    let l = parseAdd();
+    const ops = ['==', '!=', '<', '>', '<=', '>='];
+    while (peek() && peek().t === 'op' && ops.includes(peek().v)) {
+      const op = toks[p++].v;
+      l = { t: 'cmp', op, l, r: parseAdd() };
+    }
+    return l;
+  }
+  function parseAdd() {
+    let l = parseMul();
+    while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) {
+      const op = toks[p++].v;
+      l = { t: 'bin', op, l, r: parseMul() };
+    }
+    return l;
+  }
+  function parseMul() {
+    let l = parseUnary();
+    while (peek() && peek().t === 'op' && ['*', '/', '//', '%'].includes(peek().v)) {
+      const op = toks[p++].v;
+      l = { t: 'bin', op, l, r: parseUnary() };
+    }
+    return l;
+  }
+  function parseUnary() {
+    if (peek() && peek().t === 'op' && peek().v === '-') { p++; return { t: 'neg', e: parseUnary() }; }
+    if (peek() && peek().t === 'op' && peek().v === '+') { p++; return parseUnary(); }
+    return parsePow();
+  }
+  function parsePow() {
+    let l = parseAtom();
+    if (peek() && peek().t === 'op' && peek().v === '**') { p++; l = { t: 'bin', op: '**', l, r: parseUnary() }; }
+    return l;
+  }
+  function parseArgs() {
+    const args = [], kwargs = {};
+    eat('(');
+    while (peek() && !(peek().t === 'op' && peek().v === ')')) {
+      if (peek().t === 'name' && toks[p + 1] && toks[p + 1].v === '=' ) {
+        const k = toks[p].v; p += 2;
+        kwargs[k] = parseOr();
+      } else args.push(parseOr());
+      if (!eat(',')) break;
+    }
+    eat(')');
+    return { args, kwargs };
+  }
+  function parseAtom() {
+    const tk = peek();
+    if (!tk) return { t: 'num', v: '0' };
+    if (tk.t === 'num') { p++; return { t: 'num', v: tk.v }; }
+    if (tk.t === 'str') { p++; return { t: 'str', v: tk.v }; }
+    if (tk.t === 'op' && tk.v === '(') { p++; const e = parseOr(); eat(')'); return e; }
+    if (tk.t === 'op' && tk.v === '[') { p++; const items = []; while (peek() && !(peek().v === ']')) { items.push(parseOr()); if (!eat(',')) break; } eat(']'); return { t: 'list', items }; }
+    if (tk.t === 'name' && tk.v === 'lambda') {
+      p++;
+      const params = [];
+      while (peek() && !(peek().t === 'op' && peek().v === ':')) { if (peek().t === 'name') params.push(peek().v); p++; }
+      eat(':');
+      return { t: 'lambda', params, body: parseOr() };
+    }
+    if (tk.t === 'name') {
+      p++;
+      let node = { t: 'name', v: tk.v };
+      for (;;) {
+        if (peek() && peek().t === 'op' && peek().v === '.') {
+          p++;
+          const nxt = toks[p++];
+          node = { t: 'attr', obj: node, name: nxt ? nxt.v : '' };
+        } else if (peek() && peek().t === 'op' && peek().v === '(') {
+          const { args, kwargs } = parseArgs();
+          node = { t: 'call', fn: node, args, kwargs };
+        } else if (peek() && peek().t === 'op' && peek().v === '[') {
+          p++; const idx = parseOr(); eat(']');
+          node = { t: 'index', obj: node, idx };
+        } else break;
+      }
+      return node;
+    }
+    p++;
+    return { t: 'num', v: '0' };
+  }
+  const ast = parseOr();
+  return ast;
+}
+
+/* ---------- 陳述式 parser ---------- */
+function parsePyProgram(src) {
+  const lines = logicalLines(src);
+  let i = 0;
+
+  function childOf(parentIndent) {
+    const L = lines[i];
+    return (L && L.indent > parentIndent) ? L.indent : parentIndent + 4;
+  }
+
+  function block(indent) {
+    const out = [];
+    while (i < lines.length) {
+      const L = lines[i];
+      if (L.indent < indent) break;
+      if (L.indent > indent) { i++; continue; }
+      if (/^(elif|else)\b/.test(L.text)) break;
+      out.push(statement(L.text, L.indent));
+    }
+    return out;
+  }
+
+  function statement(text, indent) {
+    let m;
+    if ((m = text.match(/^(?:async\s+)?def\s+([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*)\s*\(([^)]*)\)\s*:\s*$/))) {
+      i++;
+      const params = m[2].split(',').map(s => s.trim()).filter(Boolean);
+      return { t: 'def', name: m[1], params, body: block(childOf(indent)), async: /^async/.test(text) };
+    }
+    if ((m = text.match(/^if\s+(.+?)\s*:\s*$/))) {
+      i++;
+      const branches = [{ cond: m[1], body: block(childOf(indent)) }];
+      let orelse = null;
+      while (i < lines.length && lines[i].indent === indent) {
+        const t2 = lines[i].text;
+        let m2;
+        if ((m2 = t2.match(/^elif\s+(.+?)\s*:\s*$/))) { i++; branches.push({ cond: m2[1], body: block(childOf(indent)) }); continue; }
+        if (/^else\s*:\s*$/.test(t2)) { i++; orelse = block(childOf(indent)); continue; }
+        break;
+      }
+      return { t: 'if', branches, orelse };
+    }
+    if ((m = text.match(/^while\s+(.+?)\s*:\s*$/))) {
+      i++;
+      return { t: 'while', cond: m[1], body: block(childOf(indent)) };
+    }
+    if ((m = text.match(/^for\s+([\w\u4e00-\u9fff_,\s]+?)\s+in\s+(.+?)\s*:\s*$/))) {
+      i++;
+      return { t: 'for', target: m[1].trim(), iter: m[2], body: block(childOf(indent)) };
+    }
+    i++;
+    if (/^(global|import|from|pass|return|break|continue|del|assert|raise|nonlocal)\b/.test(text)) {
+      return { t: text.split(/\s+/)[0].replace(':', ''), text };
+    }
+    let isAwait = false;
+    let body = text;
+    if (/^await\s+/.test(body)) { isAwait = true; body = body.replace(/^await\s+/, ''); }
+    // 賦值
+    const am = body.match(/^([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*)\s*(\+=|-=|\*=|\/=|=)\s*(.+)$/);
+    if (am && !/^==/.test(body)) {
+      return { t: 'assign', name: am[1], op: am[2], value: am[3] };
+    }
+    return { t: 'expr', src: body, await: isAwait };
+  }
+
+  return block(0);
+}
+
+/* ---------- 積木產生器 ---------- */
+const PORT_SELECTOR = {
+  multi: { flippermotor: 'flippermotor_multiple-port-selector', flippermoremotor: 'flippermoremotor_multiple-port-selector' },
+  single: { flippermotor: 'flippermotor_single-motor-selector', flippermoremotor: 'flippermoremotor_single-motor-selector' }
+};
+
+const MATHOP = {
+  'math.floor': 'floor', 'math.ceil': 'ceiling', 'math.sqrt': 'sqrt', 'math.log': 'ln', 'math.log10': 'log',
+  'math.exp': 'e ^', 'math.sin': 'sin', 'math.cos': 'cos', 'math.tan': 'tan',
+  'math.asin': 'asin', 'math.acos': 'acos', 'math.atan': 'atan'
+};
+const COLORS = ['BLACK', 'MAGENTA', 'PURPLE', 'BLUE', 'AZURE', 'TURQUOISE', 'GREEN', 'YELLOW', 'ORANGE', 'RED', 'WHITE'];
+
+class Rev {
+  constructor(opts = {}) {
+    this.opts = opts;
+    this.blocks = {};
+    this.warnings = [];
+    this.unsupported = new Map();
+    this.vars = [];         // [{id, name, value}]
+    this.varByName = {};
+    this.procs = {};        // name -> {funcName, args:[{name,id}], def}
+    this.preview = [];
+    this.n = 0;
+    this.extUsed = new Set();
+  }
+
+  uid() {
+    this.n++;
+    return 'b' + this.n.toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+
+  warn(msg) { if (!this.warnings.includes(msg)) this.warnings.push(msg); }
+  bad(op) { this.unsupported.set(op, (this.unsupported.get(op) || 0) + 1); }
+
+  addVar(name, value = 0) {
+    if (this.varByName[name]) return this.varByName[name];
+    const id = 'v' + (this.vars.length + 1) + Math.random().toString(36).slice(2, 6);
+    const v = { id, name, value };
+    this.vars.push(v);
+    this.varByName[name] = v;
+    return v;
+  }
+
+  B(opcode, { fields = {}, inputs = {}, topLevel = false, x = 0, y = 0 } = {}) {
+    const id = this.uid();
+    const b = { opcode, next: null, parent: null, inputs, fields, shadow: false, topLevel };
+    if (topLevel) { b.x = x; b.y = y; }
+    this.blocks[id] = b;
+    const prefix = opcode.split('_')[0];
+    if (/^flipper/.test(prefix)) this.extUsed.add(prefix);
+    return id;
+  }
+
+  /* --- 輸入格式 --- */
+  inNum(v) { return [1, [4, String(v)]]; }
+  inStr(v) { return [1, [10, String(v)]]; }
+  inVar(name) {
+    const v = this.addVar(name);
+    return [1, [12, v.name, v.id]];
+  }
+  inBlock(id) { return [3, id, [4, '0']]; }
+  inBool(id) { return [2, id]; }
+  inSub(id) { return [2, id]; }
+
+  sel(opcode, field, value) {
+    return this.B(opcode, { fields: { [field]: [String(value), null] } });
+  }
+  portSel(ext, raw, multi = true) {
+    const op = multi ? PORT_SELECTOR.multi[ext] : PORT_SELECTOR.single[ext];
+    return this.sel(op, 'field_' + op, raw);
+  }
+
+  /* --- 建立區塊鏈 --- */
+  chain(ids, parent) {
+    let first = null;
+    let prev = null;
+    for (const id of ids) {
+      if (!this.blocks[id]) continue;
+      if (first === null) first = id;
+      if (prev) { this.blocks[prev].next = id; this.blocks[id].parent = prev; }
+      else this.blocks[id].parent = parent || null;
+      prev = id;
+    }
+    return first;
+  }
+
+  /* --- 主流程 --- */
+  run(src) {
+    const prog = parsePyProgram(src);
+    // 先掃 def / 變數 / 啟動清單
+    const defs = [];
+    let startNames = [];
+    for (const node of prog) {
+      if (node.t === 'def') defs.push(node);
+      if (node.t === 'expr') {
+        const m = node.src.match(/^runloop\.run\((.*)\)$/);
+        if (m) startNames = m[1].split(',').map(s => s.trim().replace(/\(\)$/, '')).filter(Boolean);
+      }
+      if (node.t === 'assign' && /^-?\d+(\.\d+)?$/.test(node.value.trim())) this.addVar(node.name, Number(node.value));
+    }
+    for (const d of defs) {
+      if (startNames.includes(d.name)) continue;
+      const args = d.params.map((p, idx) => ({ name: p, id: 'arg' + (idx + 1) + Math.random().toString(36).slice(2, 5) }));
+      this.procs[d.name] = { args, def: d };
+    }
+
+    // 自訂積木定義
+    let y = 0;
+    for (const [name, info] of Object.entries(this.procs)) {
+      const proccode = name + info.args.map(() => ' %s').join('');
+      const proto = this.B('procedures_prototype', {
+        inputs: Object.fromEntries(info.args.map(a => [a.id, [1, this.argReporter(a.name)]]))
+      });
+      this.blocks[proto].mutation = {
+        tagName: 'mutation', children: [], proccode,
+        argumentids: JSON.stringify(info.args.map(a => a.id)),
+        argumentnames: JSON.stringify(info.args.map(a => a.name)),
+        argumentdefaults: JSON.stringify(info.args.map(() => '')),
+        warp: 'false'
+      };
+      const defId = this.B('procedures_definition', { inputs: { custom_block: [1, proto] }, topLevel: true, x: 620, y });
+      this.blocks[proto].parent = defId;
+      this.preview.push({ depth: 0, text: '定義積木「' + name + '(' + info.args.map(a => a.name).join(', ') + ')」' });
+      this.curProc = info;
+      const bodyIds = this.emitBlockList(info.def.body, defId, 1);
+      this.curProc = null;
+      const chained = this.chain(bodyIds, defId);
+      if (chained) this.blocks[defId].next = chained, this.blocks[chained].parent = defId;
+      y += 520;
+    }
+
+    // 主程式（runloop.run 裡的函式 → 當程式開始）
+    const starts = (startNames.length ? startNames : defs.filter(d => d.async).map(d => d.name)).slice(0, 8);
+    let sx = 0;
+    if (!starts.length) this.warn('找不到 runloop.run(...) 或 async 函式，沒有任何「當程式開始」腳本。');
+    for (const name of starts) {
+      const d = defs.find(x => x.name === name);
+      if (!d) { this.warn('runloop.run 裡的 ' + name + ' 找不到對應的 def，已略過。'); continue; }
+      const hatId = this.B('flipperevents_whenProgramStarts', { topLevel: true, x: sx, y: 0 });
+      this.preview.push({ depth: 0, text: '當程式開始' });
+      this.curProc = null;
+      const bodyIds = this.emitBlockList(d.body, hatId, 1);
+      const chained = this.chain(bodyIds, hatId);
+      if (chained) this.blocks[hatId].next = chained, this.blocks[chained].parent = hatId;
+      sx += 420;
+    }
+
+    for (const [op, n] of this.unsupported) this.warn('反向轉換略過 ' + op + '（' + n + ' 處），請在編輯器手動補回');
+    return { blocks: this.blocks, vars: this.vars, preview: this.preview, warnings: this.warnings, extensions: this.extensions() };
+  }
+
+  extensions() {
+    // opcode 前綴 → 擴充 id（flipperdisplay 的積木其實掛在 flipperlight 擴充底下）
+    const EXT = { flipperdisplay: 'flipperlight' };
+    const out = new Set();
+    for (const e of this.extUsed) out.add(EXT[e] || e);
+    return [...out].sort();
+  }
+
+  argReporter(name) {
+    return this.B('argument_reporter_string_number', { fields: { VALUE: [name, null] } });
+  }
+
+  /* --- 陳述式 → 積木 id 陣列 --- */
+  emitBlockList(nodes, parent, depth) {
+    const prevDepth = this.curDepth;
+    this.curDepth = depth;
+    const ids = [];
+    for (const node of nodes) ids.push(...this.emitStmt(node, parent, depth));
+    this.curDepth = prevDepth;
+    return ids;
+  }
+
+  pushPreview(depth, text) { this.preview.push({ depth: this.curDepth || 0, text }); }
+
+  previewTree(nodes, depth) {
+    // 只列出大項目，細節由 emit 時同步累積
+  }
+
+  emitStmt(node, parent, depth) {
+    switch (node.t) {
+      case 'global': case 'import': case 'from': case 'pass': case 'return': case 'break': case 'continue':
+        return [];
+      case 'def':
+        return [];   // 巢狀 def 不支援
+      case 'assign': return this.emitAssign(node);
+      case 'if': return [this.emitIf(node, parent)];
+      case 'while': return [this.emitWhile(node, parent)];
+      case 'for': return [this.emitFor(node, parent)];
+      case 'expr': return this.emitCallStmt(node, parent);
+      default:
+        this.bad(node.t);
+        return [];
+    }
+  }
+
+  emitAssign(node) {
+    const v = this.addVar(node.name);
+    const valInput = this.valueInput(node.value);
+    if (node.op === '=') {
+      return [this.B('data_setvariableto', { fields: { VARIABLE: [v.name, v.id] }, inputs: { VALUE: valInput } })];
+    }
+    if (node.op === '+=') {
+      return [this.B('data_changevariableby', { fields: { VARIABLE: [v.name, v.id] }, inputs: { VALUE: valInput } })];
+    }
+    // -= *= /= 用「設為 自己 op 值」
+    const op = { '-=': 'operator_subtract', '*=': 'operator_multiply', '/=': 'operator_divide' }[node.op];
+    const right = this.B(op, { inputs: { NUM1: this.inVar(v.name), NUM2: valInput } });
+    return [this.B('data_setvariableto', { fields: { VARIABLE: [v.name, v.id] }, inputs: { VALUE: this.inBlock(right) } })];
+  }
+
+  emitIf(node, parent) {
+    const b0 = node.branches[0];
+    const condId = this.condInput(b0.cond);
+    if (node.branches.length === 1 && !node.orelse) {
+      const id = this.B('control_if', { inputs: { CONDITION: condId } });
+      this.pushPreview(0, '如果 ' + this.textOf(b0.cond));
+      const body = this.chain(this.emitBlockList(b0.body, id, (this.curDepth || 0) + 1), id);
+      if (body) { this.blocks[id].inputs.SUBSTACK = [2, body]; }
+      return this.wrapIfBody(id);
+    }
+    // if / elif / else → control_if_else（else 內再放 if）
+    const id = this.B('control_if_else', { inputs: { CONDITION: condId } });
+    this.pushPreview(0, '如果 ' + this.textOf(b0.cond) + '（否則…）');
+    const t = this.chain(this.emitBlockList(b0.body, id, (this.curDepth || 0) + 1), id);
+    if (t) this.blocks[id].inputs.SUBSTACK = [2, t];
+    let elseNodes = node.orelse || [];
+    for (let k = node.branches.length - 1; k >= 1; k--) {
+      elseNodes = [{ t: 'if', branches: [node.branches[k]], orelse: elseNodes }];
+    }
+    const f = this.chain(this.emitBlockList(elseNodes, id, (this.curDepth || 0) + 1), id);
+    if (f) this.blocks[id].inputs.SUBSTACK2 = [2, f];
+    return this.wrapIfBody(id);
+  }
+
+  wrapIfBody(id) { return id; }
+
+  emitWhile(node, parent) {
+    const body = node.body;
+    // while True → 永遠重複
+    if (/^True$/.test(node.cond.trim())) {
+      const id = this.B('control_forever');
+      this.pushPreview(0, '永遠重複');
+      const c = this.chain(this.emitBlockList(body, id, (this.curDepth || 0) + 1), id);
+      if (c) this.blocks[id].inputs.SUBSTACK = [2, c];
+      return id;
+    }
+    // while not (cond): await runloop.sleep_ms(...) → 等待直到
+    const onlySleep = body.length === 1 && body[0].t === 'expr' && /^runloop\.sleep_ms\(/.test(body[0].src);
+    const m = node.cond.trim().match(/^not\s*\(?(.+?)\)?$/);
+    const cond = m ? m[1] : 'not (' + node.cond + ')';
+    if (onlySleep) {
+      const id = this.B('control_wait_until', { inputs: { CONDITION: this.condInput(cond) } });
+      this.pushPreview(0, '等待直到 ' + this.textOf(cond));
+      return id;
+    }
+    const id = this.B('control_repeat_until', { inputs: { CONDITION: this.condInput(cond) } });
+    this.pushPreview(0, '重複直到 ' + this.textOf(cond));
+    const c = this.chain(this.emitBlockList(body, id, (this.curDepth || 0) + 1), id);
+    if (c) this.blocks[id].inputs.SUBSTACK = [2, c];
+    this.warn('「while not …」轉成「重複直到」：迴圈內的 sleep 已被忽略（積木版本每圈會自動讓出）');
+    return id;
+  }
+
+  emitFor(node, parent) {
+    const m = node.iter.match(/^range\(\s*(.+?)\s*\)$/);
+    if (!m) { this.bad('for'); return null; }
+    const id = this.B('control_repeat', { inputs: { TIMES: this.valueInput(m[1]) } });
+    this.pushPreview(0, '重複 ' + m[1] + ' 次');
+    const c = this.chain(this.emitBlockList(node.body, id, (this.curDepth || 0) + 1), id);
+    if (c) this.blocks[id].inputs.SUBSTACK = [2, c];
+    return id;
+  }
+
+  /* --- 呼叫類陳述式 --- */
+  emitCallStmt(node, parent) {
+    const src = node.src.trim();
+    let m;
+    // runloop.sleep_ms → 等待
+    if ((m = src.match(/^runloop\.sleep_ms\((.*)\)$/))) {
+      const arg = this.numOfExpr(m[1]);
+      const secs = arg != null ? Math.round((arg / 1000) * 1000) / 1000 : null;
+      this.pushPreview(0, '等待 ' + (secs != null ? secs : m[1]) + ' 秒');
+      return [this.B('control_wait', {
+        inputs: { DURATION: secs != null ? this.inNum(secs) : this.valueInput(m[1] + ' / 1000') }
+      })];
+    }
+    // runloop.until(lambda: cond) → 等待直到
+    if ((m = src.match(/^runloop\.until\(\s*lambda\s*:\s*(.+?)\s*\)$/))) {
+      this.pushPreview(0, '等待直到 ' + this.textOf(m[1]));
+      return [this.B('control_wait_until', { inputs: { CONDITION: this.condInput(m[1]) } })];
+    }
+    // 自訂積木呼叫
+    const call = parsePyExpr(src);
+    if (call.t === 'call') {
+      const fname = this.fnName(call.fn);
+      if (fname && this.procs[fname]) {
+        const info = this.procs[fname];
+        const entries = {};
+        info.args.forEach((a, idx) => {
+          const arg = call.args[idx];
+          entries[a.id] = arg ? (a.name === 'x' ? this.valueInputSrc(arg) : this.valueInputSrc(arg)) : this.inNum(0);
+        });
+        const id = this.B('procedures_call', { inputs: entries });
+        this.blocks[id].mutation = {
+          tagName: 'mutation', children: [], proccode: fname + info.args.map(() => ' %s').join(''),
+          argumentids: JSON.stringify(info.args.map(a => a.id)), warp: 'false'
+        };
+        this.pushPreview(0, '呼叫積木「' + fname + '」');
+        return [id];
+      }
+      const api = this.apiStmt(call);
+      if (api) return api;
+    }
+    this.bad('未知陳述式：' + src.slice(0, 40));
+    this.warn('看不懂這行，已略過：' + src.slice(0, 80));
+    return [];
+  }
+
+  fnName(fn) {
+    if (!fn) return null;
+    if (fn.t === 'name') return fn.v;
+    if (fn.t === 'attr') return fn.name;
+    return null;
+  }
+
+  /* --- API 陳述式對照 --- */
+  apiStmt(call) {
+    const fn = this.fnameOf(call.fn);
+    const a0 = () => call.args[0];
+    const portOf = (node, multi = true, ext = 'flippermotor') => {
+      const raw = this.portLetter(node) || 'A';
+      return this.inBlock(this.portSel(ext, raw, multi) , [4, '0']);
+    };
+    switch (fn) {
+      case 'motor.set_duty_cycle': {
+        const raw = this.portLetter(a0()) || 'A';
+        const sel = this.portSel('flippermoremotor', raw, true);
+        this.pushPreview(0, '馬達 ' + raw + ' 以 ' + this.valueText(call.args[1]) + ' % 功率啟動');
+        return [this.B('flippermoremotor_motorStartPower', {
+          inputs: { PORT: [1, sel], POWER: call.args[1] ? this.valueInputSrc(call.args[1]) : this.inNum(0) }
+        })];
+      }
+      case 'motor.run': {
+        const raw = this.portLetter(a0()) || 'A';
+        const v = call.args[1];
+        const dirNode = v && v.t === 'neg' ? v.e : v;
+        const dir = (v && v.t === 'neg') ? 'counterclockwise' : 'clockwise';
+        const out = [];
+        out.push(this.B('flippermotor_motorSetSpeed', {
+          inputs: {
+            PORT: [1, this.portSel('flippermotor', raw, true)],
+            SPEED: this.addSpeedValue(dirNode)
+          }
+        }));
+        out.push(this.B('flippermotor_motorStartDirection', {
+          inputs: { PORT: [1, this.portSel('flippermotor', raw, true)], DIRECTION: [1, this.dirSel(dir)] }
+        }));
+        this.pushPreview(0, '馬達 ' + raw + ' 以 ' + this.valueText(dirNode) + ' % 速度往' + (dir === 'clockwise' ? '順' : '逆') + '時針轉');
+        return out;
+      }
+      case 'motor.stop': {
+        const raw = this.portLetter(a0()) || 'A';
+        this.pushPreview(0, '馬達 ' + raw + ' 停止');
+        return [this.B('flippermotor_motorStop', { inputs: { PORT: [1, this.portSel('flippermotor', raw, true)] } })];
+      }
+      case 'motor.reset_relative_position': {
+        const raw = this.portLetter(a0()) || 'A';
+        const sel = this.portSel('flippermoremotor', raw, true);
+        this.pushPreview(0, '重置馬達 ' + raw + ' 的角度計數為 ' + this.valueText(call.args[1]));
+        return [this.B('flippermoremotor_motorSetDegreeCounted', {
+          inputs: { PORT: [1, sel], VALUE: call.args[1] ? this.valueInputSrc(call.args[1]) : this.inNum(0) }
+        })];
+      }
+      case 'motor.run_for_degrees': return this.turnBlock(call, 'degrees');
+      case 'motor.run_for_time': return this.turnBlock(call, 'seconds');
+      case 'motor.run_for_rotations': return this.turnBlock(call, 'rotations');
+      case 'motor.run_to_relative_position': {
+        const raw = this.portLetter(a0()) || 'A';
+        const pos = call.args[1];
+        const dirRaw = call.kwargs.direction ? this.enumName(call.kwargs.direction) : '';
+        const dir = /COUNTER/i.test(dirRaw) ? 'counterclockwise' : 'clockwise';
+        this.pushPreview(0, '馬達 ' + raw + ' 轉到位置 ' + this.valueText(pos));
+        return [this.B('flippermotor_motorGoDirectionToPosition', {
+          inputs: {
+            PORT: [1, this.portSel('flippermotor', raw, true)],
+            POSITION: pos ? this.valueInputSrc(pos) : this.inNum(0),
+            DIRECTION: [1, this.dirSel(dir)]
+          }
+        })];
+      }
+      case 'motor_pair.pair': {
+        const l = this.portLetter(call.args[1]) || 'A';
+        const r = this.portLetter(call.args[2]) || 'B';
+        this.pushPreview(0, '設定移動馬達 ' + l + r);
+        return [this.B('flippermove_setMovementPair', {
+          inputs: { PAIR: [1, this.sel('flippermove_movement-port-selector', 'field_flippermove_movement-port-selector', l + r)] }
+        })];
+      }
+      case 'motor_pair.move_tank': {
+        const L = this.unscale10(call.args[1]);
+        const R = this.unscale10(call.args[2]);
+        this.pushPreview(0, '以左右速度 ' + this.valueText(L) + ' / ' + this.valueText(R) + ' 開始移動');
+        return [this.B('flippermoremove_startDualSpeed', {
+          inputs: { LEFT: this.valueInputSrc(L), RIGHT: this.valueInputSrc(R) }
+        })];
+      }
+      case 'motor_pair.stop': {
+        this.pushPreview(0, '停止移動');
+        return [this.B('flippermove_stopMove', {})];
+      }
+      case 'motor_pair.move_for_degrees': case 'motor_pair.move_for_time': case 'motor_pair.move':
+        this.bad('移動（' + fn + '）');
+        return [];
+      case 'hub.sound.beep':
+        this.bad('hub.sound.beep');
+        return [];
+      case 'light_matrix.write': {
+        const txt = call.args[0];
+        this.pushPreview(0, 'LED 顯示 ' + this.valueText(txt));
+        return [this.B('flipperdisplay_ledMatrixText', {
+          inputs: { TEXT: txt ? this.valueInputSrc(txt) : this.inStr('Hi!') }
+        })];
+      }
+      case 'light_matrix.clear':
+        return [this.B('flipperdisplay_ledMatrixOff', {})];
+      default:
+        return null;
+    }
+  }
+
+  turnBlock(call, unit) {
+    const raw = this.portLetter(call.args[0]) || 'A';
+    const val = call.args[1];
+    const sign = val && val.t === 'neg' ? -1 : 1;
+    const magNode = val && val.t === 'neg' ? val.e : val;
+    const out = [];
+    // 速度：第三個參數（若有、且不是 _speed_of 就設速度）
+    const speedArg = call.args[2];
+    if (speedArg && !(speedArg.t === 'call' && this.fnName(speedArg.fn) === '_speed_of')) {
+      out.push(this.B('flippermotor_motorSetSpeed', {
+        inputs: { PORT: [1, this.portSel('flippermotor', raw, true)], SPEED: this.addSpeedValue(this.unscale10(speedArg, true)) }
+      }));
+    }
+    const dir = sign < 0 ? 'counterclockwise' : 'clockwise';
+    let valueNode = magNode;
+    if (unit === 'seconds') {
+      // 毫秒 → 秒
+      const ms = this.numOfExpr(this.srcOf(magNode));
+      if (ms != null) valueNode = { t: 'num', v: String(ms / 1000) };
+      else valueNode = { t: 'bin', op: '/', l: magNode, r: { t: 'num', v: '1000' } };
+    } else if (unit === 'rotations') {
+      valueNode = { t: 'bin', op: '/', l: magNode, r: { t: 'num', v: '360' } };
+    }
+    out.push(this.B('flippermotor_motorTurnForDirection', {
+      fields: { UNIT: [unit, null] },
+      inputs: {
+        PORT: [1, this.portSel('flippermotor', raw, true)],
+        DIRECTION: [1, this.dirSel(dir)],
+        VALUE: this.valueInputSrc(valueNode)
+      }
+    }));
+    this.pushPreview(0, '馬達 ' + raw + ' 往' + (sign < 0 ? '逆' : '順') + '時針轉 ' + this.valueText(valueNode) + (unit === 'seconds' ? ' 秒' : unit === 'rotations' ? ' 圈' : ' 度'));
+    return out;
+  }
+
+  dirSel(dir) {
+    return this.sel('flippermotor_custom-icon-direction', 'field_flippermotor_custom-icon-direction', dir);
+  }
+
+  // 「速度」在 Word Blocks 是 %，Python 是 deg/s → 除以 10
+  addSpeedValue(node) {
+    const n = this.numOfExpr(this.srcOf(node));
+    if (n != null) return this.inNum(Math.round((n / 10) * 1000) / 1000);
+    return this.valueInputSrc(this.unscale10(node));
+  }
+
+  // int(x * 10) / x * 10 → x
+  unscale10(node, divide = false) {
+    if (!node) return { t: 'num', v: '0' };
+    if (node.t === 'call' && this.fnName(node.fn) === 'int' && node.args[0]) {
+      const inner = node.args[0];
+      if (inner.t === 'bin' && inner.op === '*' && this.isTen(inner.r)) return inner.l;
+      if (inner.t === 'bin' && inner.op === '/' && this.isTen(inner.r)) return inner.l;
+      return inner;
+    }
+    if (node.t === 'bin' && node.op === '*' && this.isTen(node.r)) return node.l;
+    if (node.t === 'bin' && node.op === '*' && this.isTen(node.l)) return node.r;
+    const n = this.numOfExpr(this.srcOf(node));
+    if (n != null) {
+      const scaled = n / 10;
+      return { t: 'num', v: String(Math.round(scaled * 1000) / 1000) };
+    }
+    return node;
+  }
+
+  isTen(node) {
+    const n = this.numOfExpr(this.srcOf(node));
+    return n === 10;
+  }
+
+  numOfExpr(src) {
+    if (src == null) return null;
+    const t = String(src).trim();
+    return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null;
+  }
+
+  /* --- 運算式 → 積木 --- */
+  srcOf(node) {
+    if (!node) return '';
+    return pySrc(node);
+  }
+
+  valueInput(src) {
+    const node = parsePyExpr(src);
+    return this.valueInputSrc(node);
+  }
+
+  condInput(src) {
+    const node = parsePyExpr(src);
+    const id = this.exprBlock(node);
+    if (typeof id === 'string' && this.blocks[id]) return [2, id];
+    return [2, this.exprBlock(node)];
+  }
+
+  valueInputSrc(node) {
+    if (!node) return this.inNum(0);
+    if (node.t === 'num') {
+      const n = String(node.v);
+      return /^-?\d+(\.\d+)?$/.test(n) ? this.inNum(n) : this.inNum(0);
+    }
+    if (node.t === 'str') return this.inStr(node.v);
+    if (node.t === 'neg') {
+      const n = this.numOfExpr(this.srcOf(node.e));
+      if (n != null) return this.inNum(-n);
+    }
+    if (node.t === 'name') {
+      if (this.varByName[node.v]) return this.inVar(node.v);
+      if (this.isArgName(node.v)) return this.inBlock(this.argReporter(node.v));
+      return this.inVar(node.v);
+    }
+    const id = this.exprBlock(node);
+    if (!id) return this.inNum(0);
+    return this.inBlock(id);
+  }
+
+  // 回傳 block id（reporter）
+  exprBlock(node) {
+    if (!node) return null;
+    switch (node.t) {
+      case 'num': return null;
+      case 'str': return null;
+      case 'name': return this.argOrVarReporter(node.v);
+      case 'neg': {
+        const inner = this.valueInputSrc(node.e);
+        return this.B('operator_subtract', { inputs: { NUM1: this.inNum(0), NUM2: inner } });
+      }
+      case 'bool': {
+        const l = this.asBlockInput(node.l), r = this.asBlockInput(node.r);
+        return this.B(node.op === 'and' ? 'operator_and' : 'operator_or', { inputs: { OPERAND1: l, OPERAND2: r } });
+      }
+      case 'not': {
+        return this.B('operator_not', { inputs: { OPERAND: this.asBlockInput(node.e) } });
+      }
+      case 'cmp': {
+        // 顏色相關的特殊比較
+        const special = this.specialCompare(node);
+        if (special) return special;
+        const map = { '==': 'operator_equals', '<': 'operator_lt', '>': 'operator_gt' };
+        const op = map[node.op];
+        if (!op) {
+          // <= >= != → 用 not/反向
+          if (node.op === '>=') return this.B('operator_not', { inputs: { OPERAND: this.asBlockInput({ t: 'cmp', op: '<', l: node.l, r: node.r }) } });
+          if (node.op === '>=') return null;
+          if (node.op === '<=') return this.B('operator_not', { inputs: { OPERAND: this.asBlockInput({ t: 'cmp', op: '>', l: node.l, r: node.r }) } });
+          if (node.op === '!=') return this.B('operator_not', { inputs: { OPERAND: this.asBlockInput({ t: 'cmp', op: '==', l: node.l, r: node.r }) } });
+          this.bad('比較 ' + node.op);
+          return null;
+        }
+        return this.B(op, { inputs: { OPERAND1: this.valueInputSrc(node.l), OPERAND2: this.valueInputSrc(node.r) } });
+      }
+      case 'bin': return this.binOp(node);
+      case 'call': return this.callExpr(node);
+      case 'attr': return this.exprBlock(node.obj);
+      case 'lambda': return this.exprBlock(node.body);
+      default:
+        this.bad(node.t);
+        return null;
+    }
+  }
+
+  isArgName(name) {
+    if (this.curProc && this.curProc.args.some(a => a.name === name)) return true;
+    return false;
+  }
+
+  argOrVarReporter(name) {
+    if (this.varByName[name]) {
+      const v = this.varByName[name];
+      return this.B('data_variable', { fields: { VARIABLE: [v.name, v.id] } });
+    }
+    if (this.isArgName(name)) return this.argReporter(name);
+    this.addVar(name);
+    const v = this.varByName[name];
+    return this.B('data_variable', { fields: { VARIABLE: [v.name, v.id] } });
+  }
+
+  asBlockInput(node) {
+    const id = this.exprBlock(node);
+    if (id) return [2, id];
+    return this.valueInputSrc(node);
+  }
+
+  binOp(node) {
+    const map = { '+': 'operator_add', '-': 'operator_subtract', '*': 'operator_multiply', '/': 'operator_divide', '%': 'operator_mod' };
+    if (node.op === '**') {
+      // 10 ** x / e ** x 之類 → mathop 或直接給乘法
+      const l = this.numOfExpr(this.srcOf(node.l));
+      if (l === 10) return this.B('operator_mathop', { fields: { OPERATOR: ['10 ^', null] }, inputs: { NUM: this.valueInputSrc(node.r) } });
+      this.bad('**');
+      return null;
+    }
+    const op = map[node.op];
+    if (!op) { this.bad(node.op); return null; }
+    return this.B(op, { inputs: { NUM1: this.valueInputSrc(node.l), NUM2: this.valueInputSrc(node.r) } });
+  }
+
+  specialCompare(node) {
+    // color_sensor.color(port.C) == color.BLACK
+    const pick = (n) => (n && n.t === 'call' && this.fnameOf(n.fn) === 'color_sensor.color') ? n : null;
+    const left = pick(node.l), right = pick(node.r);
+    const other = left ? node.r : right ? node.l : null;
+    if ((left || right) && other && other.t === 'attr' && other.obj.t === 'name' && other.obj.v === 'color') {
+      const raw = this.portLetter((left || right).args[0]) || 'C';
+      const idx = COLORS.indexOf(other.name);
+      if (node.op === '==' && idx >= 0) {
+        return this.B('flippersensors_isColor', {
+          inputs: {
+            PORT: [1, this.sel('flippersensors_color-sensor-selector', 'field_flippersensors_color-sensor-selector', raw)],
+            VALUE: [1, this.sel('flippersensors_color-selector', 'field_flippersensors_color-selector', String(idx))]
+          }
+        });
+      }
+    }
+    // color_sensor.reflection(port.C) < N
+    const refl = (n) => (n && n.t === 'call' && this.fnameOf(n.fn) === 'color_sensor.reflection') ? n : null;
+    const rl = refl(node.l), rr = refl(node.r);
+    if ((rl || rr) && ['<', '>'].includes(node.op)) {
+      const callNode = rl || rr;
+      const valNode = rl ? node.r : node.l;
+      const raw = this.portLetter(callNode.args[0]) || 'C';
+      const cmp = rl ? node.op : (node.op === '<' ? '>' : '<');
+      return this.B('flippersensors_isReflectivity', {
+        fields: { COMPARATOR: [cmp, null] },
+        inputs: {
+          PORT: [1, this.sel('flippersensors_color-sensor-selector', 'field_flippersensors_color-sensor-selector', raw)],
+          VALUE: this.valueInputSrc(valNode)
+        }
+      });
+    }
+    return null;
+  }
+
+  callExpr(node) {
+    const fn = this.fnameOf(node.fn);
+    const portOf = (n, ext = 'flippermotor', multi = true) => {
+      const raw = this.portLetter(n) || 'A';
+      return [1, this.portSel(ext, raw, multi)];
+    };
+    switch (fn) {
+      case 'motor.relative_position':
+        return this.B('flippermoremotor_position', { inputs: { PORT: portOf(node.args[0], 'flippermoremotor', false) } });
+      case 'motor.absolute_position':
+        return this.B('flippermotor_absolutePosition', { inputs: { PORT: portOf(node.args[0], 'flippermotor', true) } });
+      case 'motor.velocity':
+        return this.B('flippermotor_speed', { inputs: { PORT: portOf(node.args[0], 'flippermotor', true) } });
+      case 'motor.get_duty_cycle':
+        return this.B('flippermoremotor_power', { inputs: { PORT: portOf(node.args[0], 'flippermoremotor', false) } });
+      case 'color_sensor.reflection':
+        return this.B('flippersensors_reflectivity', {
+          inputs: { PORT: [1, this.sel('flippersensors_color-sensor-selector', 'field_flippersensors_color-sensor-selector', this.portLetter(node.args[0]) || 'C')] }
+        });
+      case 'color_sensor.color':
+        return this.B('flippersensors_color', {
+          inputs: { PORT: [1, this.sel('flippersensors_color-sensor-selector', 'field_flippersensors_color-sensor-selector', this.portLetter(node.args[0]) || 'C')] }
+        });
+      case 'color_sensor.rgbi':
+        return this.B('flippermoresensors_rawColor', {
+          inputs: { PORT: [1, this.sel('flippersensors_color-sensor-selector', 'field_flippersensors_color-sensor-selector', this.portLetter(node.args[0]) || 'C')] }
+        });
+      case 'abs':
+        return this.B('operator_mathop', { fields: { OPERATOR: ['abs', null] }, inputs: { NUM: this.valueInputSrc(node.args[0]) } });
+      case 'round':
+        return this.B('operator_round', { inputs: { NUM: this.valueInputSrc(node.args[0]) } });
+      case 'int': case 'float': case 'str':
+        return this.exprBlock(node.args[0]);
+      case 'len':
+        return this.B('operator_length', { inputs: { STRING: this.valueInputSrc(node.args[0]) } });
+      case 'random.randint':
+        return this.B('operator_random', { inputs: { FROM: this.valueInputSrc(node.args[0]), TO: this.valueInputSrc(node.args[1]) } });
+      case '_speed_of':
+        return null;
+      default: break;
+    }
+    // math.*
+    const full = fn || '';
+    if (MATHOP[full]) {
+      return this.B('operator_mathop', { fields: { OPERATOR: [MATHOP[full], null] }, inputs: { NUM: this.valueInputSrc(node.args[0]) } });
+    }
+    this.bad('運算式 ' + full);
+    this.warn('看不懂的運算式：' + pySrc(node).slice(0, 60));
+    return null;
+  }
+
+  fnameOf(fn) {
+    if (!fn) return null;
+    if (fn.t === 'name') return fn.v;
+    if (fn.t === 'attr') {
+      const base = this.fnameOf(fn.obj);
+      return base ? base + '.' + fn.name : fn.name;
+    }
+    return null;
+  }
+
+  portLetter(node) {
+    if (!node) return null;
+    if (node.t === 'attr' && node.obj.t === 'name' && node.obj.v === 'port') return node.name;
+    if (node.t === 'attr') return node.name;
+    return null;
+  }
+
+  valueText(node) {
+    if (!node) return '0';
+    const t = pySrc(node).replace(/port\./g, '');
+    return t.length > 28 ? t.slice(0, 28) + '…' : t;
+  }
+
+  textOf(src) {
+    const t = String(src).replace(/\s+/g, ' ');
+    return t.length > 46 ? t.slice(0, 46) + '…' : t;
+  }
+}
+
+/* 把 AST 還原成 Python 原始碼片段（給解析二次用） */
+function pySrc(node) {
+  if (!node) return '0';
+  switch (node.t) {
+    case 'num': return String(node.v);
+    case 'str': return JSON.stringify(node.v);
+    case 'name': return node.v;
+    case 'attr': return pySrc(node.obj) + '.' + node.name;
+    case 'call': return pySrc(node.fn) + '(' + node.args.map(pySrc).join(', ') + ')';
+    case 'index': return pySrc(node.obj) + '[' + pySrc(node.idx) + ']';
+    case 'bin': return '(' + pySrc(node.l) + ' ' + node.op + ' ' + pySrc(node.r) + ')';
+    case 'neg': return '(-' + pySrc(node.e) + ')';
+    case 'cmp': return '(' + pySrc(node.l) + ' ' + node.op + ' ' + pySrc(node.r) + ')';
+    case 'bool': return '(' + pySrc(node.l) + ' ' + node.op + ' ' + pySrc(node.r) + ')';
+    case 'not': return '(not ' + pySrc(node.e) + ')';
+    case 'lambda': return 'lambda: ' + pySrc(node.body);
+    default: return '0';
+  }
+}
+
+/* ---------- 組出 word-blocks 專案 ---------- */
+const EMPTY_ASSET = 'd41d8cd98f00b204e9800998ecf8427e';
+
+function buildBlocksProjectJson(rev, spriteName) {
+  const costume = {
+    assetId: EMPTY_ASSET, name: 'costume1', bitmapResolution: 1,
+    md5ext: EMPTY_ASSET + '.svg', dataFormat: 'svg', rotationCenterX: 240, rotationCenterY: 180
+  };
+  const variables = {};
+  for (const v of rev.vars) variables[v.id] = [v.name, v.value];
+  const stage = {
+    isStage: true, name: 'Stage', variables: {}, lists: {}, broadcasts: {}, blocks: {}, comments: {},
+    currentCostume: 0,
+    costumes: [{ assetId: EMPTY_ASSET, name: 'backdrop1', bitmapResolution: 1, md5ext: EMPTY_ASSET + '.svg', dataFormat: 'svg', rotationCenterX: 47, rotationCenterY: 55 }],
+    sounds: [], volume: 0, tempo: 60, videoTransparency: 50, videoState: 'on', textToSpeechLanguage: null, layerOrder: 0
+  };
+  const sprite = {
+    isStage: false, name: spriteName, variables, lists: {}, broadcasts: {}, blocks: rev.blocks, comments: {},
+    currentCostume: 0, costumes: [costume], sounds: [], volume: 100, visible: true,
+    x: 0, y: 0, size: 100, direction: 90, draggable: false, rotationStyle: 'all around', layerOrder: 1
+  };
+  return {
+    targets: [stage, sprite],
+    monitors: [],
+    extensions: rev.extensions(),
+    meta: { semver: '3.0.0', vm: '0.2.0-prerelease.20200512204241', agent: 'LEGOEducationSPIKE' }
+  };
+}
+
+async function buildBlocksLlsp3({ name, source, manifest, icon, spriteName }) {
+  const rev = new Rev();
+  const result = rev.run(source);
+  const project = buildBlocksProjectJson(rev, spriteName || ('sprite' + randomId(8)));
+  const inner = await makeZip([
+    { name: 'project.json', data: TE.encode(JSON.stringify(project)) },
+    { name: EMPTY_ASSET + '.svg', data: new Uint8Array(0) }
+  ]);
+  const now = new Date().toISOString();
+  const hw = (manifest && manifest.hardware) ? Object.values(manifest.hardware)[0] : null;
+  const out = {
+    type: 'word-blocks',
+    autoDelete: false,
+    created: (manifest && manifest.created) || now,
+    id: randomId(),
+    lastsaved: now,
+    size: inner.length,
+    name: name || 'converted',
+    slotIndex: 0,
+    workspaceX: 0,
+    workspaceY: 0,
+    zoomLevel: 0.7,
+    showAllBlocks: false,
+    version: 38,
+    hardware: hw ? { 'flipper-hub': hw } : {},
+    extensions: result.extensions,
+    state: { playMode: 'download', canvasDrawerTab: 'monitorTab', canvasDrawerOpen: false, hasMonitors: false },
+    extraFiles: [],
+    lastConnectedHubType: 'flipper'
+  };
+  const iconBytes = icon && icon.length ? icon : TE.encode(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44"><rect width="44" height="44" rx="8" fill="#EA66C9"/><path d="M14 12h9a7 7 0 0 1 0 14h-4v6h-5V12zm5 5v4h4a2 2 0 0 0 0-4h-4z" fill="#2a1224"/></svg>');
+  const llsp3 = await makeZip([
+    { name: 'manifest.json', data: TE.encode(JSON.stringify(out)) },
+    { name: 'scratch.sb3', data: inner },
+    { name: 'icon.svg', data: iconBytes }
+  ]);
+  return { llsp3, preview: result.preview, warnings: result.warnings, blockCount: Object.keys(rev.blocks).length, procCount: Object.keys(rev.procs).length, extensions: result.extensions, project };
+}
+
+/*==CORE-END==*/
+
+/* ============================================================
+   UI
+   ============================================================ */
+const $ = s => document.querySelector(s);
+const dropEl = $('#drop'), fileEl = $('#file'), filebox = $('#filebox');
+const outEl = $('#out'), statEl = $('#stat'), warnBox = $('#warnBox'), warnList = $('#warnList');
+const chipWarn = $('#chipWarn'), btnPy = $('#btnPy'), btnLlsp3 = $('#btnLlsp3'), btnCopy = $('#btnCopy');
+
+let state = null; // {fileName, llsp3, result}
+
+function highlight(code) {
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return code.split('\n').map(line => {
+    let h = esc(line);
+    const ci = h.indexOf('#');
+    let head = h, tail = '';
+    if (ci >= 0) { head = h.slice(0, ci); tail = '<span class="c">' + h.slice(ci) + '</span>'; }
+    head = head
+      .replace(/(&quot;|&#39;|")([^"]*)(")/g, m => '<span class="s">' + m + '</span>')
+      .replace(/'([^']*)'/g, m => '<span class="s">' + m + '</span>')
+      .replace(/\b(async|def|await|return|if|else|elif|while|for|in|not|and|or|global|import|from|pass|True|False|None|range|int|str|lambda)\b/g, '<span class="k">$1</span>')
+      .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="n">$1</span>')
+      .replace(/\b([A-Za-z_][A-Za-z0-9_]*)\s*\(/g, '<span class="f">$1</span>(');
+    return head + tail;
+  }).join('\n');
+}
+
+function renderPreview(pv) {
+  const html = pv.map(x => {
+    const cls = /^定義積木|^當程式開始/.test(x.text) ? 'pv hd' : 'pv';
+    return '<div class="' + cls + '" style="padding-left:' + (x.depth * 18) + 'px">' +
+      (x.depth ? '▸ ' : '') + x.text.replace(/</g, '&lt;') + '</div>';
+  }).join('');
+  outEl.innerHTML = '<div class="pvn">以下是轉出來的積木結構（實際內容在 .llsp3 裡；拖進編輯器就能看到積木）</div>' + html;
+}
+
+function render(result) {
+  if (result.preview) { renderPreview(result.preview); }
+  else outEl.innerHTML = highlight(result.code);
+  if (result.preview) {
+    statEl.textContent = result.blockCount + ' 個積木 · ' + result.procCount + ' 個自訂積木 · ' +
+      (result.extensions.length ? '擴充 ' + result.extensions.join('/') : '無擴充');
+  } else {
+    const st = result.stats;
+    statEl.textContent = st.scripts + ' 段程式 · ' + st.procs + ' 個自訂積木 · ' + (result.modules.length ? '模組 ' + result.modules.join('/') : '無額外模組');
+  }
+  if (result.warnings.length) {
+    warnBox.classList.add('on');
+    warnList.innerHTML = result.warnings.map(w => '<li>' + w.replace(/</g, '&lt;') + '</li>').join('');
+    chipWarn.style.display = '';
+    chipWarn.className = 'chip warn';
+    chipWarn.textContent = result.warnings.length + ' 個提醒';
+  } else {
+    warnBox.classList.remove('on');
+    chipWarn.style.display = '';
+    chipWarn.className = 'chip ok';
+    chipWarn.textContent = '全部積木都轉過去了';
+  }
+}
+
+async function handleFile(file) {
+  try {
+    statEl.textContent = '讀取中…';
+    const buf = await file.arrayBuffer();
+    const isPy = /\.py$/i.test(file.name);
+    let llsp3 = null;
+    let source = null;
+
+    if (isPy) {
+      source = new TextDecoder().decode(new Uint8Array(buf));
+      llsp3 = { manifest: { name: file.name.replace(/\.py$/i, '') }, kind: 'py', icon: null };
+    } else {
+      llsp3 = await readLlsp3(buf);
+      if (llsp3.kind === 'python') source = llsp3.pythonSource;
+    }
+
+    if (source == null) {
+      // 積木 → Python
+      const result = generate(llsp3.project, {
+        comments: $('#optComments').checked,
+        preamble: $('#optPreamble').checked
+      });
+      state = { fileName: file.name, llsp3, result, dir: 'py' };
+      setButtons('py');
+    } else {
+      // Python → 積木
+      const result = await buildBlocksLlsp3({
+        name: file.name.replace(/\.(llsp3|py)$/i, ''),
+        source,
+        manifest: llsp3.manifest,
+        icon: llsp3.icon,
+        spriteName: 'sprite' + Math.random().toString(36).slice(2, 10)
+      });
+      result.stats = { scripts: 0, procs: 0, modules: [] };
+      state = { fileName: file.name, llsp3, result, dir: 'blocks' };
+      setButtons('blocks');
+    }
+
+    filebox.style.display = '';
+    const kindText = isPy ? '純 Python 檔（.py）'
+      : (llsp3.kind === 'python' ? 'Python 專案（type: python）' : '積木專案（type: ' + llsp3.kind + '）· ' + (llsp3.manifest.extensions || []).length + ' 個擴充');
+    filebox.innerHTML = '<b>' + file.name.replace(/</g, '&lt;') + '</b>' + kindText;
+    render(state.result);
+  } catch (err) {
+    console.error(err);
+    statEl.textContent = '轉換失敗';
+    outEl.innerHTML = '<div class="empty">轉換失敗：' + String(err.message || err).replace(/</g, '&lt;') + '</div>';
+    [btnPy, btnLlsp3, btnCopy].forEach(b => b.disabled = true);
+    state = null;
+  }
+}
+
+function setButtons(dir) {
+  btnPy.disabled = dir !== 'py';
+  btnCopy.disabled = dir !== 'py';
+  btnLlsp3.disabled = false;
+  btnLlsp3.classList.add('pri');
+  btnPy.textContent = '下載 .py';
+}
+
+function download(name, bytes, mime) {
+  const blob = bytes instanceof Blob ? bytes : new Blob([bytes], { type: mime || 'application/octet-stream' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+
+function baseName() {
+  const n = (state && state.fileName) || 'project.llsp3';
+  return n.replace(/\.(llsp3|py)$/i, '');
+}
+
+dropEl.addEventListener('click', () => fileEl.click());
+dropEl.addEventListener('dragover', e => { e.preventDefault(); dropEl.classList.add('over'); });
+dropEl.addEventListener('dragleave', () => dropEl.classList.remove('over'));
+dropEl.addEventListener('drop', e => {
+  e.preventDefault(); dropEl.classList.remove('over');
+  if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+});
+fileEl.addEventListener('change', e => { if (e.target.files[0]) handleFile(e.target.files[0]); });
+
+btnPy.addEventListener('click', () => {
+  if (!state) return;
+  download(baseName() + '.py', new Blob([state.result.code], { type: 'text/x-python' }));
+});
+btnLlsp3.addEventListener('click', async () => {
+  if (!state) return;
+  let bytes;
+  if (state.dir === 'blocks') {
+    bytes = state.result.llsp3;   // 反向時已打包好
+    download(baseName() + '-blocks.llsp3', bytes);
+  } else {
+    bytes = await buildPythonLlsp3({
+      name: baseName(),
+      source: state.result.code,
+      manifest: state.llsp3.manifest,
+      icon: state.llsp3.icon
+    });
+    download(baseName() + '-python.llsp3', bytes);
+  }
+});
+btnCopy.addEventListener('click', async () => {
+  if (!state) return;
+  await navigator.clipboard.writeText(state.result.code);
+  const old = btnCopy.textContent;
+  btnCopy.textContent = '已複製 ✓';
+  setTimeout(() => { btnCopy.textContent = old; }, 1200);
+});
+</script>
+</body>
+</html>

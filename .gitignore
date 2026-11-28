@@ -1,0 +1,5 @@
+*.llsp3
+*.py
+!index.html
+.DS_Store
+node_modules/
