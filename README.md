@@ -22,8 +22,28 @@ The UI is bilingual — click **中文 / EN** in the top-right corner.
 |---|---|
 | `type: word-blocks` (blocks project) | SPIKE 3 MicroPython source + a Python-mode `.llsp3` (`.py` download also available) |
 | `type: python` (Python project) or `.py` | Word Blocks + a blocks-mode `.llsp3` |
+| EV3 Lab `.ev3` (one or many `.ev3p` programs) | SPIKE 3 MicroPython + a blocks-mode `.llsp3` |
 
 ![Python → Blocks](docs/python-to-blocks.png)
+
+## EV3 (`.ev3`) support
+
+EV3 Lab projects are a zip of `.ev3p` programs written as LabVIEW *dataflow* XML, so the converter
+has to bridge four structural differences:
+
+| | EV3 Lab | SPIKE |
+|---|---|---|
+| Ports | outputs `A`–`D`, inputs `1`–`4` | one shared `A`–`F` |
+| Values | pulled in over **wires** (`Result → A/B/X/Y`) | reporter blocks **nested** inside inputs |
+| Execution | sequence wire, fan-out runs all branches | top-to-bottom stack |
+| Units | ultrasonic in cm / inches | `distance_sensor.distance()` is **mm** (×10 / ×25.4 on conversion) |
+
+Port mapping is automatic and collision-free: motors keep their EV3 letters (`A`–`D`), sensors take
+the remaining letters in order (input 1 → `C`, 2 → `D`, …). The mapping is printed in the
+conversion notes — wire the robot accordingly.
+EV3 timers have no SPIKE API, so the converter tracks an estimated `_timer` from accumulated sleeps.
+Programs become `async def` custom blocks; the project's first program becomes `main()`.
+Anything still unmapped (e.g. array variables) is listed in the notes.
 
 ## `.llsp3` format
 
@@ -114,6 +134,23 @@ LEGO SPIKE App 的 `.llsp3` 專案 ⇄ SPIKE 3 MicroPython **雙向轉換器**�
 |---|---|
 | `type: word-blocks`（積木專案） | SPIKE 3 MicroPython 原始碼 ＋ Python 模式 `.llsp3`（可另存 `.py`） |
 | `type: python`（Python 專案）或 `.py` | Word Blocks 積木 ＋ 積木模式 `.llsp3` |
+| EV3 Lab `.ev3`（可含多個 `.ev3p` 程式） | SPIKE 3 MicroPython ＋ 積木模式 `.llsp3` |
+
+## EV3（`.ev3`）支援
+
+EV3 Lab 的專案是一包 `.ev3p`（LabVIEW 資料流 XML），所以轉換要跨過四個結構差異：
+
+| | EV3 Lab | SPIKE |
+|---|---|---|
+| 埠 | 輸出 `A`~`D`、輸入 `1`~`4` | 共用一組 `A`~`F` |
+| 取值 | 用**資料線**拉（`Result → A/B/X/Y`） | 回報積木**直接塞進**輸入 |
+| 執行順序 | 序列線，分岔就全部執行 | 由上而下的堆疊 |
+| 單位 | 超音波用 cm／inch | `distance_sensor.distance()` 是 **mm**（轉換時 ×10／×25.4） |
+
+埠映射會自動避碰：馬達沿用 EV3 字母（`A`~`D`），感測器依序拿剩下的字母（輸入 1 → `C`、2 → `D`…），
+映射結果會列在「轉換提醒」裡，請照那個接線。
+EV3 計時器沒有對應 API，轉換器會用累計睡眠估算一個 `_timer`。
+每個 `.ev3p` 會變成一個 `async def` 自訂積木，專案的第一個程式當 `main()`；還沒對應的積木（例如陣列變數）會列在提醒裡。
 
 ## `.llsp3` 格式
 

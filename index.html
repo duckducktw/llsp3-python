@@ -82,9 +82,9 @@
   <section class="side">
     <div class="drop" id="drop">
       <b id="dropTitle">拖入 .llsp3 或 .py</b>
-      <small id="dropSub">積木專案、Python 專案、純 .py 都可以，自動判斷方向</small>
+      <small id="dropSub">積木專案、Python 專案、.py、EV3 .ev3 都可以，自動判斷方向</small>
     </div>
-    <input type="file" id="file" accept=".llsp3,.zip,.py">
+    <input type="file" id="file" accept=".llsp3,.zip,.py,.ev3">
     <div class="filebox" id="filebox" style="display:none"></div>
 
     <div class="opts">
@@ -229,6 +229,14 @@ const I18N_EN = {
   '轉成積木': 'Converted to blocks',
   '以下是轉出來的積木結構（實際內容在 .llsp3 裡；拖進編輯器就能看到積木）': 'Block structure produced by the conversion (the real thing lives in the .llsp3 — drop it into the editor to see blocks)',
   '拖一個 .llsp3（或 .py）進來就會自動轉換。': 'Drop a .llsp3 (or .py) here to convert.',
+  '這個 .ev3 裡找不到 .ev3p 程式': 'No .ev3p programs found inside this .ev3',
+  '埠映射（EV3 輸出 A~D／輸入 1~4 → SPIKE 共用 A~F）：{0}，請照這個接線': 'Port mapping (EV3 outputs A~D / inputs 1~4 → SPIKE shared A~F): {0} — wire it like this',
+  '# EV3 積木：{0}': '# EV3 block: {0}',
+  '# EV3 主程式：{0}': '# EV3 main program: {0}',
+  'EV3 積木 {0} 還沒對應，已略過': 'EV3 block {0} is not mapped yet — skipped',
+  'EV3 條件積木 {0} 還沒對應，先當成 false': 'EV3 condition block {0} is not mapped yet — treated as false',
+  'EV3 積木 {0} 需要輪徑/時間換算，先略過': 'EV3 block {0} needs wheel/time math — skipped',
+  'EV3 專案（{0} 個程式，主程式 {1}）': 'EV3 project ({0} programs, main = {1})',
   '拖入 .llsp3 或 .py': 'Drop a .llsp3 or .py',
   '或點這裡選檔（積木／Python／.py）': 'or click to pick a file (blocks / Python / .py)',
   '積木專案、Python 專案、純 .py 都可以，自動判斷方向': 'Blocks projects, Python projects and plain .py files — direction is detected automatically'
@@ -2498,6 +2506,663 @@ async function buildBlocksLlsp3({ name, source, manifest, icon, spriteName }) {
   return { llsp3, preview: result.preview, warnings: result.warnings, blockCount: Object.keys(rev.blocks).length, procCount: Object.keys(rev.procs).length, extensions: result.extensions, project };
 }
 
+/* ============================================================
+   EV3（EV3 Lab .ev3 / .ev3p XML）→ IR → Python → 積木
+   EV3 與 SPIKE 的差異（本檔就是處理這些）：
+   - 埠：EV3 輸出 A~D、輸入 1~4；SPIKE 只有一組 A~F（馬達/感測器共用）→ 映射＋避碰
+   - 資料：EV3 用資料線把 Result 拉進輸入；SPIKE 是把回報積木直接塞進輸入 → 讀取時攤平、輸出時拆開
+   - 單位：EV3 超音波 cm/inch；SPIKE distance_sensor 回傳 mm → 換算
+   - 計時器：SPIKE 3 Python 沒有 timer API → 用累計睡眠估算
+   ============================================================ */
+
+/* ---------- 極簡 XML parser（瀏覽器與 Node 通用） ---------- */
+function parseXml(text) {
+  const unesc = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  const root = { tag: '#root', attrs: {}, children: [] };
+  const stack = [root];
+  let i = 0;
+  while (i < text.length) {
+    const lt = text.indexOf('<', i);
+    if (lt < 0) break;
+    if (text.startsWith('<?', lt)) { i = text.indexOf('?>', lt) + 2; continue; }
+    if (text.startsWith('<!--', lt)) { i = text.indexOf('-->', lt) + 3; continue; }
+    if (text.startsWith('<![CDATA[', lt)) { i = text.indexOf(']]>', lt) + 3; continue; }
+    if (text.startsWith('<!', lt)) { i = text.indexOf('>', lt) + 1; continue; }
+    const gt = text.indexOf('>', lt);
+    if (gt < 0) break;
+    let inner = text.slice(lt + 1, gt);
+    if (inner[0] === '/') {
+      const tag = inner.slice(1).trim();
+      for (let k = stack.length - 1; k > 0; k--) {
+        if (stack[k].tag === tag) { stack.length = k; break; }
+      }
+      i = gt + 1;
+      continue;
+    }
+    const selfClose = inner.endsWith('/');
+    if (selfClose) inner = inner.slice(0, -1);
+    const tag = inner.split(/[\s/]/)[0];
+    const attrs = {};
+    const re = /([\w:.-]+)\s*=\s*"([^"]*)"/g;
+    let m;
+    while ((m = re.exec(inner))) attrs[m[1]] = unesc(m[2]);
+    const node = { tag, attrs, children: [], parent: stack[stack.length - 1] };
+    stack[stack.length - 1].children.push(node);
+    if (!selfClose) stack.push(node);
+    i = gt + 1;
+  }
+  return root;
+}
+
+function xmlFindAll(node, tag, out = []) {
+  for (const c of node.children) {
+    if (c.tag === tag) out.push(c);
+    xmlFindAll(c, tag, out);
+  }
+  return out;
+}
+function xmlChild(node, tag) { return node.children.find(c => c.tag === tag) || null; }
+
+/* LabVIEW 名稱把空白寫成 "\ "（Do\ Stop、Loop\ Index） */
+function normId(s) { return String(s || '').replace(/\\\s/g, ' ').replace(/\\\./g, '.'); }
+
+/* ---------- EV3 專案讀取 ---------- */
+async function readEv3(buffer) {
+  const files = await unzip(buffer);
+  const dec = new TextDecoder();
+  const progs = [];
+  for (const [name, data] of files) {
+    if (!/\.ev3p$/i.test(name)) continue;
+    progs.push({ name, xml: dec.decode(data) });
+  }
+  if (!progs.length) throw new Error(tr('這個 .ev3 裡找不到 .ev3p 程式'));
+  const proj = files.get('Project.lvprojx');
+  let order = [];
+  if (proj) order = [...dec.decode(proj).matchAll(/Name="([^"]+\.ev3p)"/g)].map(m => m[1]);
+  progs.sort((a, b) => {
+    const ia = order.indexOf(a.name), ib = order.indexOf(b.name);
+    return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+  });
+  const mainName = order.length ? order[0] : progs[0].name;
+  const main = progs.find(p => p.name === mainName) || progs[0];
+  return { kind: 'ev3', files, programs: progs, main, manifest: { name: main.name.replace(/\.[^.]+$/, '') } };
+}
+
+/* ---------- 埠映射（EV3 輸出 A~D／輸入 1~4 → SPIKE A~F） ---------- */
+function ev3PortMap(programs) {
+  const motors = new Set(), inputs = new Set();
+  for (const p of programs) {
+    const doc = parseXml(p.xml);
+    for (const call of xmlFindAll(doc, 'ConfigurableMethodCall')) {
+      const target = normId(call.attrs.Target || '');
+      const cfg = {};
+      for (const term of xmlFindAll(call, 'Terminal')) {
+        const tid = normId(term.attrs.Id);
+        if (term.parent.attrs.ConfiguredValue !== undefined && term.attrs.Direction === 'Input') cfg[tid] = term.parent.attrs.ConfiguredValue;
+      }
+      if (/^Motor/.test(target)) {
+        const v = String(cfg.MotorPort || cfg.Ports || '');
+        const letter = (v.split('.').pop() || '').trim().toUpperCase();
+        if (/^[A-D]$/.test(letter)) motors.add(letter);
+        else { const n = parseInt(v, 10); if (n >= 1 && n <= 4) motors.add('ABCD'[n - 1]); }
+      }
+      if (/Compare\.vix$/.test(target)) {
+        const n = parseInt(String(cfg.Port || '').split('.')[0], 10);
+        if (n >= 1 && n <= 4) inputs.add(n);
+      }
+    }
+  }
+  const motorMap = {};
+  for (const m of motors) motorMap[m] = m;                 // 馬達沿用 A~D
+  const free = 'ABCDEF'.split('').filter(c => !motors.has(c));
+  const sensorMap = {};
+  let k = 0;
+  for (const n of [...inputs].sort((a, b) => a - b)) sensorMap[n] = free[Math.min(k++, free.length - 1)] || 'C';
+  return { motor: motorMap, sensor: sensorMap };
+}
+
+/* ---------- .ev3p → IR ---------- */
+const EV3_CMP = { 0: '<', 1: '==', 2: '>', 3: '<=', 4: '>=', 5: '!=' };
+
+function ev3ProgramToIR(prog, ctx) {
+  const doc = parseXml(prog.xml);
+  const nodes = {};
+  const all = [...xmlFindAll(doc, 'ConfigurableMethodCall'), ...xmlFindAll(doc, 'StartBlock'),
+               ...xmlFindAll(doc, 'ConfigurableWhileLoop')];
+  for (const el of all) {
+    const id = el.attrs.Id;
+    if (!id) continue;
+    const cfg = {}, outs = {}, ins = {};
+    for (const term of xmlFindAll(el, 'Terminal')) {
+      const tid = normId(term.attrs.Id);
+      const holder = term.parent;
+      if (holder.attrs.ConfiguredValue !== undefined && term.attrs.Direction === 'Input') cfg[tid] = holder.attrs.ConfiguredValue;
+      if (term.attrs.Wire) {
+        if (term.attrs.Direction === 'Output') outs[tid] = term.attrs.Wire;
+        else ins[tid] = term.attrs.Wire;
+      }
+    }
+    nodes[id] = { el, id, tag: el.tag, target: normId(el.attrs.Target || ''), cfg, outs, ins };
+  }
+  const wire = {};
+  for (const w of xmlFindAll(doc, 'Wire')) {
+    wire[w.attrs.Id] = [...String(w.attrs.Joints || '').matchAll(/N\(([^):]+):([^)]+)\)/g)]
+      .map(m => ({ id: m[1], term: normId(m[2]) }));
+  }
+  const srcOf = wireId => (wire[wireId] || []).find(e => /Result|Value|Index|Distance$/.test(e.term)) || null;
+  const nextOf = id => {
+    const n = nodes[id];
+    if (!n || !n.outs.SequenceOut) return [];
+    return (wire[n.outs.SequenceOut] || []).filter(e => e.term === 'SequenceIn' && e.id !== id).map(e => e.id);
+  };
+
+  const motorPort = v => {
+    const letter = String(v || '').split('.').pop().trim().toUpperCase();
+    if (/^[A-D]$/.test(letter)) return ctx.ports.motor[letter] || letter;
+    const n = parseInt(v, 10);
+    const guess = (n >= 1 && n <= 4) ? 'ABCD'[n - 1] : 'A';
+    return ctx.ports.motor[guess] || guess;
+  };
+  const sensorPort = v => ctx.ports.sensor[parseInt(String(v || '').split('.')[0], 10)] || 'C';
+
+  function baseSensor(n) {
+    const t = n.target;
+    const port = sensorPort(n.cfg.Port || n.cfg.Port1 || n.cfg.SensorPort);
+    if (/^TimerCompare/.test(t)) return { k: 'timer', idx: Number(n.cfg.Timer || 0) };
+    if (/^DistanceCM/.test(t)) return { k: 'sensor', what: 'distance_mm', port };
+    if (/^DistanceInches/.test(t)) return { k: 'sensor', what: 'distance_mm_in', port };
+    if (/ColorReflected/.test(t)) return { k: 'sensor', what: 'refl', port };
+    if (/^ColorCompare/.test(t)) return { k: 'sensor', what: 'color', port };
+    if (/^Touch/.test(t)) return { k: 'sensor', what: 'touch', port };
+    return { k: 'num', v: 0 };
+  }
+  // 門檻換成 SPIKE 的單位（超音波 cm→mm、inch→mm）
+  function thresholdOf(n) {
+    const t = n.target, th = Number(n.cfg.Threshold || 0);
+    if (/^DistanceCM/.test(t)) return Math.round(th * 100) / 10;
+    if (/^DistanceInches/.test(t)) return Math.round(th * 254) / 10;
+    return th;
+  }
+
+  function exprOf(wireId, depth = 0) {
+    if (!wireId || depth > 24) return { k: 'num', v: 0 };
+    const src = srcOf(wireId);
+    if (!src) return { k: 'num', v: 0 };
+    const n = nodes[src.id];
+    if (!n) return { k: 'num', v: 0 };
+    const inner = name => (n.ins[name] ? exprOf(n.ins[name], depth + 1) : { k: 'num', v: 0 });
+    const ab = () => (n.ins.X || n.ins.x ? inner('X') : inner('A'));
+    const cd = () => (n.ins.Y || n.ins.y ? inner('Y') : inner('B'));
+    switch (n.target) {
+      case 'Boolean_Or.vix': return { k: 'or', l: ab(), r: cd() };
+      case 'Boolean_And.vix': return { k: 'and', l: ab(), r: cd() };
+      case 'Boolean_Not.vix': return { k: 'not', e: ab() };
+      case 'TimerCompare.vix': case 'DistanceCMCompare.vix': case 'DistanceInchesCompare.vix':
+      case 'ColorReflectedIntensityCompare.vix': case 'ColorCompare.vix':
+        return { k: 'cmp', op: EV3_CMP[Number(n.cfg.Comparison)] || '>', l: baseSensor(n), r: { k: 'num', v: thresholdOf(n) } };
+      case 'TouchCompare.vix': return baseSensor(n);
+      case 'LoopIndex.vix': return { k: 'num', v: 0 };
+      case 'RotationValue.vix': return { k: 'sensor', what: 'rotation', port: motorPort(n.cfg.MotorPort || n.cfg.Port) };
+      case 'Arithmetic_Add.vix': return { k: 'bin', op: '+', l: ab(), r: cd() };
+      case 'Arithmetic_Subtract.vix': return { k: 'bin', op: '-', l: ab(), r: cd() };
+      case 'Arithmetic_Multiply.vix': return { k: 'bin', op: '*', l: ab(), r: cd() };
+      case 'Arithmetic_Divide.vix': return { k: 'bin', op: '/', l: ab(), r: cd() };
+      case 'Arithmetic_Modulo.vix': return { k: 'bin', op: '%', l: ab(), r: cd() };
+      case 'Arithmetic_AbsoluteValue.vix': return { k: 'abs', e: ab() };
+      case 'Comparison_Less.vix': return { k: 'cmp', op: '<', l: ab(), r: cd() };
+      case 'Comparison_LessEqual.vix': return { k: 'cmp', op: '<=', l: ab(), r: cd() };
+      case 'Comparison_Greater.vix': return { k: 'cmp', op: '>', l: ab(), r: cd() };
+      case 'Comparison_GreaterEqual.vix': return { k: 'cmp', op: '>=', l: ab(), r: cd() };
+      case 'Comparison_Equal.vix': return { k: 'cmp', op: '==', l: ab(), r: cd() };
+      case 'Comparison_NotEqual.vix': return { k: 'cmp', op: '!=', l: ab(), r: cd() };
+      case 'X3.Lib:GlobalGetSingle': case 'X3.Lib:GlobalGetNumber':
+        ctx.need('vars');
+        return { k: 'var', name: String(n.cfg.Name || n.cfg.Variable || 'v') };
+      default:
+        ctx.warn(tr('EV3 條件積木 {0} 還沒對應，先當成 false', n.target));
+        return { k: 'num', v: 0 };
+    }
+  }
+
+  const CONSUMED = new Set();
+  function markConsumed(wireId, seen = new Set()) {
+    if (!wireId || seen.has(wireId)) return;
+    seen.add(wireId);
+    const src = srcOf(wireId);
+    if (!src) return;
+    CONSUMED.add(src.id);
+    const n = nodes[src.id];
+    if (n) for (const [, w] of Object.entries(n.ins)) markConsumed(w, seen);
+  }
+  for (const n of Object.values(nodes)) {
+    for (const [term, w] of Object.entries(n.ins)) if (term !== 'SequenceIn') markConsumed(w);
+  }
+
+  function stmtOf(id, guard = 0) {
+    if (!id || guard > 4000) return [];
+    const n = nodes[id];
+    if (!n) return [];
+    if (/StartBlockTest/.test(n.target)) return [];
+    if (n.tag === 'ConfigurableWhileLoop') return [loopOf(n)];
+    if (CONSUMED.has(id)) return [];
+    switch (n.target) {
+      case 'MotorUnlimited.vix':
+        return [{ k: 'motor_power', port: motorPort(n.cfg.MotorPort), power: { k: 'num', v: Number(n.cfg.Speed || 0) } }];
+      case 'MotorStop.vix':
+        return [{ k: 'motor_stop', port: motorPort(n.cfg.MotorPort || n.cfg.Ports) }];
+      case 'TimerReset.vix':
+        ctx.need('timer');
+        return [{ k: 'timer_reset' }];
+      case 'RawMotorOn.vix':
+        return [{ k: 'motor_power', port: motorPort(n.cfg.MotorPort || n.cfg.Ports), power: { k: 'num', v: Number(n.cfg.Power || n.cfg.Speed || 0) } }];
+      case 'MediumMotorUnlimited.vix': case 'LargeMotorUnlimited.vix':
+        return [{ k: 'motor_power', port: motorPort(n.cfg.MotorPort || n.cfg.Ports), power: { k: 'num', v: Number(n.cfg.Speed || 0) } }];
+      case 'MediumMotorStop.vix': case 'LargeMotorStop.vix':
+        return [{ k: 'motor_stop', port: motorPort(n.cfg.MotorPort || n.cfg.Ports) }];
+      case 'MediumMotorDistance.vix': case 'LargeMotorDistance.vix':
+        return [{ k: 'motor_degrees', port: motorPort(n.cfg.MotorPort || n.cfg.Ports),
+                  degrees: { k: 'num', v: Number(n.cfg.Degrees || n.cfg.Distance || 0) },
+                  speed: { k: 'num', v: Number(n.cfg.Speed || 100) } }];
+      case 'MediumMotorTime.vix': case 'LargeMotorTime.vix':
+        return [{ k: 'motor_time', port: motorPort(n.cfg.MotorPort || n.cfg.Ports),
+                  ms: { k: 'num', v: Number(n.cfg.Time || n.cfg.Seconds || 0) * (/InSeconds/i.test(n.target) ? 1000 : 1) },
+                  speed: { k: 'num', v: Number(n.cfg.Speed || 100) } }];
+      case 'MoveTankOn.vix': case 'MoveTankPower.vix':
+        return [{ k: 'move_tank', left: n.cfg.LeftPower || n.cfg.Power || n.cfg.Left, right: n.cfg.RightPower || n.cfg.Power || n.cfg.Right }];
+      case 'MoveTankStop.vix': case 'MoveStop.vix':
+        return [{ k: 'move_stop' }];
+      case 'MoveTankDistance.vix': case 'MoveTankTime.vix':
+        ctx.warn(tr('EV3 積木 {0} 需要輪徑/時間換算，先略過', n.target));
+        return [];
+      case 'RotationReset.vix':
+        return [{ k: 'rotation_reset', port: motorPort(n.cfg.MotorPort || n.cfg.Port) }];
+      case 'DisplayStringGrid.vix': case 'DisplayString.vix':
+        return [{ k: 'display', text: n.cfg.Text || '' }];
+      case 'X3.Lib:GlobalSetSingle': case 'X3.Lib:GlobalSetNumber':
+        ctx.need('vars');
+        return [{ k: 'assign', name: String(n.cfg.Name || n.cfg.Variable || 'v'), value: exprOf(n.ins.Value || n.ins.A) }];
+      case 'CommentBlock.vix': case 'StopNever.vix':
+        return [];
+      default:
+        if (/\.ev3p$/.test(n.target)) return [{ k: 'call', name: n.target.replace(/\.ev3p$/i, '') }];
+        // 純值積木（算術/比較/角度/全域讀取）：值會在被引用的地方展開，這裡不當陳述式
+        if (/Compare\.vix$|^Comparison_|^Boolean_|^Arithmetic_|^RotationValue|GlobalGet/.test(n.target)) return [];
+        ctx.warn(tr('EV3 積木 {0} 還沒對應，已略過', n.target));
+        return [];
+    }
+  }
+
+  const loopStack = new Set();
+  function loopOf(n) {
+    if (loopStack.has(n.id)) return { k: 'loop_forever', body: [] };   // 防迴圈自我遞迴
+    loopStack.add(n.id);
+    let count = null, cond = null;
+    for (const bm of n.el.children.filter(c => c.tag === 'ConfigurableWhileLoop.BuiltInMethod')) {
+      const call = xmlChild(bm, 'ConfigurableMethodCall');
+      if (!call) continue;
+      const cfg = {}, ins = {};
+      for (const term of xmlFindAll(call, 'Terminal')) {
+        const tid = normId(term.attrs.Id);
+        if (term.parent.attrs.ConfiguredValue !== undefined && term.attrs.Direction === 'Input') cfg[tid] = term.parent.attrs.ConfiguredValue;
+        if (term.attrs.Wire && term.attrs.Direction === 'Input') ins[tid] = term.attrs.Wire;
+      }
+      if (bm.attrs.CallType === 'LoopIndex') count = Number(cfg.LoopIterationCount || 0);
+      if (bm.attrs.CallType === 'StopCondition' && ins['Do Stop']) cond = exprOf(ins['Do Stop']);
+    }
+    const idxId = Object.keys(nodes).find(id => nodes[id].target === 'LoopIndex.vix');
+    const body = [];
+    const seenB = new Set();
+    const q = idxId ? nextOf(idxId).filter(id => id !== n.id) : [];
+    let guard = 0;
+    while (q.length && guard++ < 2000) {
+      const id = q.shift();
+      if (seenB.has(id) || id === n.id) continue;
+      seenB.add(id);
+      body.push(...stmtOf(id));
+      q.push(...nextOf(id).filter(x => x !== n.id));
+    }
+    loopStack.delete(n.id);
+    if (count && count > 0) return { k: 'loop_n', count, body };
+    if (!cond) return { k: 'loop_forever', body };
+    return { k: 'wait_until', cond, body };
+  }
+
+  const startId = Object.keys(nodes).find(id => nodes[id].tag === 'StartBlock');
+  const seq = [];
+  const queue = startId ? nextOf(startId) : [];
+  const seen = new Set();
+  while (queue.length) {
+    const id = queue.shift();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    seq.push(...stmtOf(id));
+    queue.push(...nextOf(id));
+  }
+  return seq;
+}
+
+/* ---------- IR → Python（再交給 Rev 變成積木） ---------- */
+function irExpr(e) {
+  if (!e) return '0';
+  switch (e.k) {
+    case 'num': return String(Number(e.v) || 0);
+    case 'cmp': return '(' + irExpr(e.l) + ' ' + e.op + ' ' + irExpr(e.r) + ')';
+    case 'and': return '(' + irExpr(e.l) + ' and ' + irExpr(e.r) + ')';
+    case 'or': return '(' + irExpr(e.l) + ' or ' + irExpr(e.r) + ')';
+    case 'not': return '(not ' + irExpr(e.e) + ')';
+    case 'timer': return '(_timer / 1000)';
+    case 'bin': return '(' + irExpr(e.l) + ' ' + e.op + ' ' + irExpr(e.r) + ')';
+    case 'abs': return 'abs(' + irExpr(e.e) + ')';
+    case 'var': return pyIdent(e.name);
+    case 'sensor':
+      if (e.what === 'rotation') return 'motor.relative_position(port.' + e.port + ')';
+    case 'sensor':
+      if (e.what === 'refl') return 'color_sensor.reflection(port.' + e.port + ')';
+      if (e.what === 'color') return 'color_sensor.color(port.' + e.port + ')';
+      if (e.what === 'distance_mm' || e.what === 'distance_mm_in') return 'distance_sensor.distance(port.' + e.port + ')';
+      if (e.what === 'touch') return 'force_sensor.pressed(port.' + e.port + ')';
+      return '0';
+    default: return '0';
+  }
+}
+
+function irUsesTimer(seq) {
+  for (const s of seq) {
+    if (s.k === 'timer_reset') return true;
+    if (JSON.stringify(s.cond || s.power || {}).includes('"k":"timer"')) return true;
+    if (s.body && irUsesTimer(s.body)) return true;
+  }
+  return false;
+}
+
+function irToPython(seq, ctx, indent = 0) {
+  const pad = '    '.repeat(indent);
+  const out = [];
+  const tick = () => { if (ctx.usesTimer) out.push(pad + '    _timer += 10'); };
+  for (const s of seq) {
+    switch (s.k) {
+      case 'motor_power':
+        ctx.need('motor');
+        out.push(pad + 'motor.set_duty_cycle(port.' + s.port + ', _duty(' + irExpr(s.power) + '))');
+        break;
+      case 'motor_stop':
+        ctx.need('motor');
+        out.push(pad + 'motor.stop(port.' + s.port + ')');
+        break;
+      case 'timer_reset':
+        out.push(pad + '_timer = 0');
+        break;
+      case 'motor_degrees':
+        ctx.need('motor');
+        out.push(pad + 'await motor.run_for_degrees(port.' + s.port + ', int(' + irExpr(s.degrees) + '), int(' + irExpr(s.speed) + ' * 10))');
+        break;
+      case 'motor_time':
+        ctx.need('motor');
+        out.push(pad + 'await motor.run_for_time(port.' + s.port + ', int(' + irExpr(s.ms) + '), int(' + irExpr(s.speed) + ' * 10))');
+        break;
+      case 'move_tank':
+        ctx.need('motor_pair'); ctx.need('pair');
+        out.push(pad + 'motor_pair.move_tank(motor_pair.PAIR_1, int(' + Number(s.left || 0) + ' * 10), int(' + Number(s.right || 0) + ' * 10))');
+        break;
+      case 'move_stop':
+        ctx.need('motor_pair'); ctx.need('pair');
+        out.push(pad + 'motor_pair.stop(motor_pair.PAIR_1)');
+        break;
+      case 'rotation_reset':
+        ctx.need('motor');
+        out.push(pad + 'motor.reset_relative_position(port.' + s.port + ', 0)');
+        break;
+      case 'display':
+        ctx.need('light_matrix');
+        out.push(pad + 'await light_matrix.write(' + JSON.stringify(String(s.text || '')) + ')');
+        break;
+      case 'assign':
+        ctx.need('vars');
+        out.push(pad + pyIdent(s.name) + ' = ' + irExpr(s.value));
+        break;
+      case 'wait_until': {
+        ctx.need('runloop');
+        out.push(pad + 'while not (' + irExpr(s.cond) + '):');
+        out.push(...irToPython(s.body || [], ctx, indent + 1));
+        out.push(pad + '    await runloop.sleep_ms(10)');
+        tick();
+        break;
+      }
+      case 'loop_forever': {
+        ctx.need('runloop');
+        out.push(pad + 'while True:');
+        out.push(...irToPython(s.body || [], ctx, indent + 1));
+        out.push(pad + '    await runloop.sleep_ms(10)');
+        tick();
+        break;
+      }
+      case 'loop_n': {
+        ctx.need('runloop');
+        out.push(pad + 'for _ in range(int(' + (s.count || 0) + ')):');
+        const body = irToPython(s.body || [], ctx, indent + 1);
+        out.push(...body);
+        if (!body.some(l => /sleep_ms|run_for_|\.until\(/.test(l))) { out.push(pad + '    await runloop.sleep_ms(10)'); tick(); }
+        if (!body.length) out.push(pad + '    pass');
+        break;
+      }
+      case 'call':
+        ctx.need('runloop');
+        out.push(pad + 'await ' + pyIdent(s.name) + '()');
+        break;
+      default:
+        break;
+    }
+  }
+  return out;
+}
+
+/* ---------- 整個 EV3 專案 → Python ---------- */
+function ev3ToPython(ev3) {
+  const warnings = [];
+  const mods = new Set();
+  const ctx = {
+    ports: ev3PortMap(ev3.programs),
+    usesTimer: false,
+    warn: m => { if (!warnings.includes(m)) warnings.push(m); },
+    need: m => mods.add(m)
+  };
+  const irs = ev3.programs.map(p => ({ p, ir: null }));
+  for (const item of irs) item.ir = ev3ProgramToIR(item.p, ctx);
+  ctx.usesTimer = irs.some(i => irUsesTimer(i.ir));
+
+  const blocks = [];
+  for (const { p, ir } of irs.filter(i => i.p !== ev3.main)) {
+    const name = p.name.replace(/\.ev3p$/i, '');
+    const body = irToPython(ir, ctx, 1);
+    blocks.push(tr('# EV3 積木：{0}', name));
+    blocks.push('async def ' + pyIdent(name) + '():');
+    blocks.push(...(body.length ? body : ['    pass']));
+    blocks.push('');
+  }
+  const mainIR = (irs.find(i => i.p === ev3.main) || irs[0]).ir;
+  const mainBody = irToPython(mainIR, ctx, 1);
+  blocks.push(tr('# EV3 主程式：{0}', ev3.main.name.replace(/\.ev3p$/i, '')));
+  blocks.push('async def main():');
+  blocks.push(...(mainBody.length ? mainBody : ['    pass']));
+  blocks.push('');
+  blocks.push('runloop.run(main())');
+  mods.add('runloop');
+
+  const pm = ctx.ports;
+  const mapLines = [];
+  for (const [from, to] of Object.entries(pm.motor)) mapLines.push(from + '→' + to);
+  for (const [from, to] of Object.entries(pm.sensor)) mapLines.push('in' + from + '→' + to);
+  if (mapLines.length) warnings.push(tr('埠映射（EV3 輸出 A~D／輸入 1~4 → SPIKE 共用 A~F）：{0}，請照這個接線', mapLines.join(' ')));
+
+  const head = ['from hub import port'];
+  const imp = [];
+  for (const m of ['runloop', 'motor', 'motor_pair', 'color_sensor', 'distance_sensor', 'force_sensor']) if (mods.has(m)) imp.push(m);
+  if (imp.length) head.push('import ' + imp.join(', '));
+  head.push('');
+  head.push(tr('# ---- 轉換輔助：功率裁到 ±100（Word Blocks 的功率也是這個範圍） ----'));
+  head.push('def _duty(v):');
+  head.push('    return max(-100, min(100, int(v)))');
+  if (ctx.usesTimer) {
+    head.push('');
+    head.push(tr('# ---- EV3 計時器沒有對應 API：用「累計睡眠毫秒數」估算 ----'));
+    head.push('_timer = 0');
+  }
+  if (mods.has('pair')) {
+    mainBody.unshift('    motor_pair.pair(motor_pair.PAIR_1, port.A, port.B)');
+  }
+  head.push('');
+  return { code: [...head, ...blocks].join('\n').replace(/\n{3,}/g, '\n\n') + '\n', warnings, portMap: pm };
+}
+
+/* ---------- EV3 輸出：IR → .ev3p XML（序列用線串、資料用線拉） ---------- */
+function ev3XmlHeader() {
+  return '<?xml version="1.0" encoding="utf-8"?>\n' +
+    '<SourceFile Version="1.0.2.10" xmlns="http://www.ni.com/SourceModel.xsd">\n' +
+    '    <Namespace Name="Project">\n' +
+    '        <VirtualInstrument IsTopLevel="false" IsReentrant="false" Version="1.0.2.0" OverridingModelDefinitionType="X3VIDocument" xmlns="http://www.ni.com/VirtualInstrument.xsd">\n' +
+    '            <DataItem Name="SequenceIn" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" DefaultTerminalDirection="Output" CallUsage="None" CallDirection="Input" CallIndex="0" IsSelfSustaining="true" />\n' +
+    '            <DataItem Name="SequenceOut" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" DefaultTerminalDirection="Input" CallUsage="None" CallDirection="Output" CallIndex="0" IsSelfSustaining="true" />\n' +
+    '            <InterruptsToListenForDataItem Name="InterruptsToListenFor_16B03592_CD76_4D58_8DC3_E3C3091E327A" DataType="Int32" DefaultTerminalDirection="Output" CallUsage="None" CallDirection="Input" CallIndex="1" IsSelfSustaining="true" DefaultValue="0" />\n' +
+    '            <FrontPanel>\n' +
+    '                <fpruntime:FrontPanelCanvas xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:fpruntime="clr-namespace:NationalInstruments.LabVIEW.FrontPanelRuntime;assembly=NationalInstruments.LabVIEW.FrontPanelRuntime" xmlns:Model="clr-namespace:NationalInstruments.SourceModel.Designer;assembly=NationalInstruments.SourceModel" x:Name="FrontPanel" Width="640" Height="480" />\n' +
+    '            </FrontPanel>\n' +
+    '            <BlockDiagram Name="__RootDiagram__">\n';
+}
+function ev3XmlFooter() {
+  return '            </BlockDiagram>\n        </VirtualInstrument>\n    </Namespace>\n</SourceFile>\n';
+}
+
+function irToEv3Xml(seq) {
+  let n = 1, w = 1;
+  const nextId = () => 'n' + (n++);
+  const nextWire = () => 'w' + (w++);
+  const esc = s => String(s).replace(/\s/g, '\\ ').replace(/\./g, '\\.');
+  let xml = ev3XmlHeader();
+  const startId = nextId();
+  const startWire = nextWire();
+  xml += '                <StartBlock Id="' + startId + '" Bounds="129 35 70 91" Target="X3\\.Lib:StartBlockTest">\n';
+  xml += '                    <ConfigurableMethodTerminal>\n                        <Terminal Id="Result" Direction="Output" DataType="Boolean" Hotspot="0.5 1" Bounds="0 0 0 0" />\n                    </ConfigurableMethodTerminal>\n';
+  xml += '                    <Terminal Id="SequenceOut" Direction="Output" Wire="' + startWire + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="52 33 18 18" />\n';
+  xml += '                </StartBlock>\n';
+
+  let x = 245;
+  let prev = startWire;
+
+  function condBlocks(e, pad, holder) {
+    // 把條件 IR 變成 EV3 條件積木；回傳輸出線名
+    if (!e) return null;
+    if (e.k === 'cmp') {
+      const id = nextId(), outW = nextWire();
+      const isTimer = e.l && e.l.k === 'timer';
+      const kind = (e.l && e.l.what) || '';
+      const target = isTimer ? 'TimerCompare\\.vix'
+        : kind === 'refl' ? 'ColorReflectedIntensityCompare\\.vix'
+        : kind === 'color' ? 'ColorCompare\\.vix'
+        : 'DistanceCMCompare\\.vix';
+      const cmpCode = { '<': 0, '==': 1, '>': 2, '<=': 3, '>=': 4, '!=': 5 }[e.op];
+      let th = Number((e.r && e.r.v) || 0);
+      if (kind.startsWith('distance')) th = Math.round(th / 10 * 10) / 10;   // mm → cm
+      const cfg = isTimer
+        ? [['Timer', 6], ['Comparison', cmpCode], ['Threshold', th]]
+        : [['Port', '1.2'], ['Comparison', cmpCode], ['Threshold', th]];
+      holder.push({ id, target, cfg, outW });
+      return outW;
+    }
+    if (e.k === 'and' || e.k === 'or') {
+      const a = condBlocks(e.l, pad, holder), b = condBlocks(e.r, pad, holder);
+      const id = nextId(), outW = nextWire();
+      holder.push({ id, target: e.k === 'and' ? 'Boolean_And\\.vix' : 'Boolean_Or\\.vix', cfg: [], ins: { A: a, B: b }, outW });
+      return outW;
+    }
+    if (e.k === 'not') {
+      const a = condBlocks(e.e, pad, holder);
+      const id = nextId(), outW = nextWire();
+      holder.push({ id, target: 'Boolean_Not\\.vix', cfg: [], ins: { A: a }, outW });
+      return outW;
+    }
+    if (e.k === 'sensor' && e.what === 'touch') {
+      const id = nextId(), outW = nextWire();
+      holder.push({ id, target: 'TouchCompare\\.vix', cfg: [['Port', '1.2']], outW });
+      return outW;
+    }
+    return null;
+  }
+
+  function renderCond(list, pad) {
+    let s = '';
+    for (const b of list) {
+      s += pad + '<ConfigurableMethodCall Id="' + b.id + '" Bounds="' + x + ' 35 101 91" Target="' + b.target + '">\n';
+      for (const [name, val] of b.cfg) {
+        s += pad + '    <ConfigurableMethodTerminal ConfiguredValue="' + esc(val) + '">\n        <Terminal Id="' + esc(name) + '" Direction="Input" DataType="Single" Hotspot="0.5 1" Bounds="0 0 0 0" />\n    </ConfigurableMethodTerminal>\n';
+      }
+      if (b.ins) for (const [name, wref] of Object.entries(b.ins)) {
+        if (!wref) continue;
+        s += pad + '    <ConfigurableMethodTerminal>\n        <Terminal Id="' + name + '" Direction="Input" Wire="' + wref + '" DataType="Boolean" Hotspot="0.5 1" Bounds="0 0 0 0" />\n    </ConfigurableMethodTerminal>\n';
+      }
+      s += pad + '    <Terminal Id="Result" Direction="Output" Wire="' + b.outW + '" DataType="Boolean" Hotspot="0.5 1" Bounds="0 0 0 0" />\n';
+      s += pad + '</ConfigurableMethodCall>\n';
+      x += 120;
+    }
+    return s;
+  }
+
+  function renderList(list, pad) {
+    let body = '';
+    for (const s of list) {
+      if (s.k === 'wait_until' || s.k === 'loop_forever' || s.k === 'loop_n') {
+        const id = nextId(), loopOut = nextWire(), idxId = nextId(), idxOut = nextWire();
+        body += pad + '<ConfigurableWhileLoop Id="' + id + '" Bounds="' + x + ' 35 600 176" DiagramId="D' + id + '" InterruptName="01">\n';
+        body += pad + '    <Terminal Id="SequenceIn" Direction="Input" Wire="' + prev + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="0 0.5" Bounds="0 84 18 18" />\n';
+        body += pad + '    <Terminal Id="SequenceOut" Direction="Output" Wire="' + loopOut + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="580 84 18 18" />\n';
+        body += pad + '    <ConfigurableWhileLoop.BuiltInMethod CallType="LoopIndex">\n';
+        body += pad + '        <ConfigurableMethodCall Id="' + idxId + '" Bounds="0 41 47 91" Target="LoopIndex\\.vix">\n';
+        body += pad + '            <ConfigurableMethodTerminal ConfiguredValue="' + (s.k === 'loop_n' ? s.count : 0) + '">\n                <Terminal Id="LoopIterationCount" Direction="Input" DataType="Int32" Hotspot="0.5 1" Bounds="0 0 0 0" />\n            </ConfigurableMethodTerminal>\n';
+        body += pad + '            <Terminal Id="SequenceOut" Direction="Output" Wire="' + idxOut + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="29 33 18 18" />\n';
+        body += pad + '        </ConfigurableMethodCall>\n';
+        body += pad + '    </ConfigurableWhileLoop.BuiltInMethod>\n';
+        if (s.cond) {
+          const holder = [];
+          const condW = condBlocks(s.cond, pad, holder);
+          body += renderCond(holder, pad + '    ');
+          const stopId = nextId();
+          body += pad + '    <ConfigurableWhileLoop.BuiltInMethod CallType="StopCondition">\n';
+          body += pad + '        <ConfigurableMethodCall Id="' + stopId + '" Bounds="500 41 85 91" Target="StopIfTrue\\.vix">\n';
+          body += pad + '            <ConfigurableMethodTerminal ConfiguredValue="True">\n                <Terminal Id="Do\\ Stop" Direction="Input" Wire="' + (condW || '') + '" DataType="Boolean" Hotspot="0.5 1" Bounds="54 56 30 27" />\n            </ConfigurableMethodTerminal>\n';
+          body += pad + '        </ConfigurableMethodCall>\n';
+          body += pad + '    </ConfigurableWhileLoop.BuiltInMethod>\n';
+        }
+        const savedPrev = prev;
+        prev = idxOut;
+        body += renderList(s.body || [], pad + '    ');
+        prev = loopOut;
+        body += pad + '</ConfigurableWhileLoop>\n';
+        x += 160;
+        continue;
+      }
+      const outW = nextWire();
+      let target = null, cfg = [];
+      if (s.k === 'motor_power') { target = 'MotorUnlimited\\.vix'; cfg = [['MotorPort', '1.' + s.port], ['Speed', Number((s.power && s.power.v) || 0)]]; }
+      else if (s.k === 'motor_stop') { target = 'MotorStop\\.vix'; cfg = [['MotorPort', '1.' + s.port]]; }
+      else if (s.k === 'call') { target = esc(s.name) + '\\.ev3p'; }
+      if (!target) continue;
+      body += pad + '<ConfigurableMethodCall Id="' + nextId() + '" Bounds="' + x + ' 35 101 91" Target="' + target + '">\n';
+      for (const [name, val] of cfg) {
+        body += pad + '    <ConfigurableMethodTerminal ConfiguredValue="' + esc(val) + '">\n        <Terminal Id="' + esc(name) + '" Direction="Input" DataType="Single" Hotspot="0.5 1" Bounds="0 0 0 0" />\n    </ConfigurableMethodTerminal>\n';
+      }
+      body += pad + '    <Terminal Id="SequenceIn" Direction="Input" Wire="' + prev + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="0 0.5" Bounds="0 33 18 18" />\n';
+      body += pad + '    <Terminal Id="SequenceOut" Direction="Output" Wire="' + outW + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="83 33 18 18" />\n';
+      body += pad + '</ConfigurableMethodCall>\n';
+      prev = outW;
+      x += 120;
+    }
+    return body;
+  }
+
+  xml += renderList(seq, '                ');
+  xml += ev3XmlFooter();
+  return xml;
+}
+
 /*==CORE-END==*/
 
 /* ============================================================
@@ -2679,6 +3344,23 @@ async function handleFile(file) {
     let llsp3 = null;
     let source = null;
 
+    if (/\.ev3$/i.test(file.name)) {
+      const ev3proj = await readEv3(buf);
+      const converted = ev3ToPython(ev3proj);
+      const result = {
+        code: converted.code,
+        warnings: converted.warnings,
+        modules: [],
+        stats: { scripts: 1, procs: ev3proj.programs.length - 1, blocks: 0 }
+      };
+      state = { fileName: file.name, llsp3: { manifest: ev3proj.manifest }, result, dir: 'ev3' };
+      setButtons('ev3');
+      filebox.style.display = '';
+      filebox.innerHTML = '<b>' + file.name.replace(/</g, '&lt;') + '</b>' +
+        tr('EV3 專案（{0} 個程式，主程式 {1}）', ev3proj.programs.length, ev3proj.main.name);
+      render(result);
+      return;
+    }
     if (isPy) {
       source = new TextDecoder().decode(new Uint8Array(buf));
       llsp3 = { manifest: { name: file.name.replace(/\.py$/i, '') }, kind: 'py', icon: null };
@@ -2724,8 +3406,8 @@ async function handleFile(file) {
 }
 
 function setButtons(dir) {
-  btnPy.disabled = dir !== 'py';
-  btnCopy.disabled = dir !== 'py';
+  btnPy.disabled = dir === 'blocks';
+  btnCopy.disabled = dir === 'blocks';
   btnLlsp3.disabled = false;
   btnLlsp3.classList.add('pri');
   btnPy.textContent = tr('下載 .py');
@@ -2743,7 +3425,7 @@ function download(name, bytes, mime) {
 
 function baseName() {
   const n = (state && state.fileName) || 'project.llsp3';
-  return n.replace(/\.(llsp3|py)$/i, '');
+  return n.replace(/\.(llsp3|py|ev3)$/i, '');
 }
 
 dropEl.addEventListener('click', () => fileEl.click());
@@ -2765,6 +3447,10 @@ btnLlsp3.addEventListener('click', async () => {
   if (state.dir === 'blocks') {
     bytes = state.result.llsp3;   // 反向時已打包好
     download(baseName() + '-blocks.llsp3', bytes);
+  } else if (state.dir === 'ev3') {
+    const built = await buildBlocksLlsp3({ name: baseName(), source: state.result.code,
+      manifest: state.llsp3.manifest, icon: null, spriteName: 'sprite' + Math.random().toString(36).slice(2, 10) });
+    download(baseName() + '-blocks.llsp3', built.llsp3);
   } else {
     bytes = await buildPythonLlsp3({
       name: baseName(),
