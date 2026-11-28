@@ -23,6 +23,7 @@ The UI is bilingual — click **中文 / EN** in the top-right corner.
 | `type: word-blocks` (blocks project) | SPIKE 3 MicroPython source + a Python-mode `.llsp3` (`.py` download also available) |
 | `type: python` (Python project) or `.py` | Word Blocks + a blocks-mode `.llsp3` |
 | EV3 Lab `.ev3` (one or many `.ev3p` programs) | SPIKE 3 MicroPython + a blocks-mode `.llsp3` |
+| SPIKE blocks / Python | EV3 Lab `.ev3` (one `.ev3p` per custom block) |
 
 ![Python → Blocks](docs/python-to-blocks.png)
 
@@ -46,6 +47,13 @@ conversion notes — wire the robot accordingly.
 EV3 timers have no SPIKE API, so the converter tracks an estimated `_timer` from accumulated sleeps.
 Programs become `async def` custom blocks; the project's first program becomes `main()`.
 Anything still unmapped (e.g. array variables) is listed in the notes.
+
+**Writing EV3** is the mirror image: each `async def` becomes its own `.ev3p` (custom block), the
+`runloop.run(...)` entry point becomes the main program, nested reporter blocks are pulled back out
+into separate comparison blocks joined by data wires, and the project skeleton (`Project.lvprojx`,
+`Activity.x3a`, …) is cloned from a stock EV3 Lab project so the file opens normally.
+Not yet translated back: `if/else` (split into sequential statements, with a warning), `wait` in ms,
+arrays, and custom-block parameters.
 
 ## `.llsp3` format
 
@@ -137,6 +145,7 @@ LEGO SPIKE App 的 `.llsp3` 專案 ⇄ SPIKE 3 MicroPython **雙向轉換器**�
 | `type: word-blocks`（積木專案） | SPIKE 3 MicroPython 原始碼 ＋ Python 模式 `.llsp3`（可另存 `.py`） |
 | `type: python`（Python 專案）或 `.py` | Word Blocks 積木 ＋ 積木模式 `.llsp3` |
 | EV3 Lab `.ev3`（可含多個 `.ev3p` 程式） | SPIKE 3 MicroPython ＋ 積木模式 `.llsp3` |
+| SPIKE 積木／Python | EV3 Lab `.ev3`（每個自訂積木一個 `.ev3p`） |
 
 ## EV3（`.ev3`）支援
 
@@ -153,6 +162,10 @@ EV3 Lab 的專案是一包 `.ev3p`（LabVIEW 資料流 XML），所以轉換要�
 映射結果會列在「轉換提醒」裡，請照那個接線。
 EV3 計時器沒有對應 API，轉換器會用累計睡眠估算一個 `_timer`。
 每個 `.ev3p` 會變成一個 `async def` 自訂積木，專案的第一個程式當 `main()`；還沒對應的積木（例如陣列變數）會列在提醒裡。
+
+**反向寫出 EV3** 是鏡像動作：每個 `async def` 變成一個獨立 `.ev3p`（自訂積木），`runloop.run(...)` 的進入點當主程式，
+巢狀回報積木會被拆成獨立的比較積木＋資料線；專案骨架（`Project.lvprojx`、`Activity.x3a`…）沿用原廠空白專案，所以 EV3 Lab 開得起來。
+還沒轉回去的：`if/else`（攤平成順序並警告）、毫秒等待、陣列、自訂積木參數。
 
 ## `.llsp3` 格式
 

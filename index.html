@@ -95,6 +95,7 @@
     <div class="btns">
       <button id="btnPy" disabled>下載 .py</button>
       <button id="btnLlsp3" class="pri" disabled>下載 .llsp3</button>
+      <button id="btnEv3" disabled>下載 .ev3</button>
       <button id="btnCopy" disabled>複製程式碼</button>
     </div>
 
@@ -223,6 +224,7 @@ const I18N_EN = {
   '複製程式碼': 'Copy code',
   '下載 .py': 'Download .py',
   '下載 .llsp3': 'Download .llsp3',
+  '下載 .ev3': 'Download .ev3',
   '純 Python 檔（.py）': 'Plain Python file (.py)',
   'Python 專案（type: python）': 'Python project (type: python)',
   '積木專案（type: {0}）· {1} 個擴充': 'Blocks project (type: {0}) · {1} extension(s)',
@@ -3032,135 +3034,405 @@ function ev3XmlFooter() {
   return '            </BlockDiagram>\n        </VirtualInstrument>\n    </Namespace>\n</SourceFile>\n';
 }
 
-function irToEv3Xml(seq) {
+function irToEv3Xml(seq, warn) {
   let n = 1, w = 1;
-  const nextId = () => 'n' + (n++);
-  const nextWire = () => 'w' + (w++);
-  const esc = s => String(s).replace(/\s/g, '\\ ').replace(/\./g, '\\.');
-  let xml = ev3XmlHeader();
-  const startId = nextId();
-  const startWire = nextWire();
-  xml += '                <StartBlock Id="' + startId + '" Bounds="129 35 70 91" Target="X3\\.Lib:StartBlockTest">\n';
-  xml += '                    <ConfigurableMethodTerminal>\n                        <Terminal Id="Result" Direction="Output" DataType="Boolean" Hotspot="0.5 1" Bounds="0 0 0 0" />\n                    </ConfigurableMethodTerminal>\n';
-  xml += '                    <Terminal Id="SequenceOut" Direction="Output" Wire="' + startWire + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="52 33 18 18" />\n';
-  xml += '                </StartBlock>\n';
+  const nid = () => 'n' + (n++);
+  const wid = () => 'w' + (w++);
+  const escName = t => String(t).replace(/\s/g, '\\ ').replace(/\./g, '\\.');
+  const numOf = e => {
+    if (!e) return 0;
+    if (e.k === 'num') return Number(e.v) || 0;
+    if (e.k === 'bin') {
+      const a = numOf(e.l), b = numOf(e.r);
+      if (e.op === '+') return a + b;
+      if (e.op === '-') return a - b;
+      if (e.op === '*') return a * b;
+      if (e.op === '/') return b ? a / b : 0;
+      if (e.op === '%') return b ? a % b : 0;
+    }
+    if (e.k === 'abs') return Math.abs(numOf(e.e));
+    return 0;
+  };
 
-  let x = 245;
-  let prev = startWire;
+  const blocks = [];        // 序列積木（含 loop）
+  const dataBlocks = [];    // 條件/布林積木
+  const wireSrc = {};       // wireId → 'n5:Result' 之類的來源
 
-  function condBlocks(e, pad, holder) {
-    // 把條件 IR 變成 EV3 條件積木；回傳輸出線名
+  function cond(e) {
     if (!e) return null;
     if (e.k === 'cmp') {
-      const id = nextId(), outW = nextWire();
+      const id = nid(), out = wid();
       const isTimer = e.l && e.l.k === 'timer';
       const kind = (e.l && e.l.what) || '';
       const target = isTimer ? 'TimerCompare\\.vix'
         : kind === 'refl' ? 'ColorReflectedIntensityCompare\\.vix'
         : kind === 'color' ? 'ColorCompare\\.vix'
         : 'DistanceCMCompare\\.vix';
-      const cmpCode = { '<': 0, '==': 1, '>': 2, '<=': 3, '>=': 4, '!=': 5 }[e.op];
+      const code = { '<': 0, '==': 1, '>': 2, '<=': 3, '>=': 4, '!=': 5 }[e.op];
       let th = Number((e.r && e.r.v) || 0);
-      if (kind.startsWith('distance')) th = Math.round(th / 10 * 10) / 10;   // mm → cm
-      const cfg = isTimer
-        ? [['Timer', 6], ['Comparison', cmpCode], ['Threshold', th]]
-        : [['Port', '1.2'], ['Comparison', cmpCode], ['Threshold', th]];
-      holder.push({ id, target, cfg, outW });
-      return outW;
+      if (String(kind).indexOf('distance') === 0) th = Math.round(th / 10 * 10) / 10;
+      dataBlocks.push({ id, target, cfg: isTimer ? [['Timer', 6], ['Comparison', code], ['Threshold', th]]
+                                                 : [['Port', '1.2'], ['Comparison', code], ['Threshold', th]], ins: {}, out });
+      wireSrc[out] = id + ':Result';
+      return out;
     }
     if (e.k === 'and' || e.k === 'or') {
-      const a = condBlocks(e.l, pad, holder), b = condBlocks(e.r, pad, holder);
-      const id = nextId(), outW = nextWire();
-      holder.push({ id, target: e.k === 'and' ? 'Boolean_And\\.vix' : 'Boolean_Or\\.vix', cfg: [], ins: { A: a, B: b }, outW });
-      return outW;
+      const a = cond(e.l), b = cond(e.r);
+      const id = nid(), out = wid();
+      dataBlocks.push({ id, target: e.k === 'and' ? 'Boolean_And\\.vix' : 'Boolean_Or\\.vix', cfg: [], ins: { A: a, B: b }, out });
+      wireSrc[out] = id + ':Result';
+      return out;
     }
     if (e.k === 'not') {
-      const a = condBlocks(e.e, pad, holder);
-      const id = nextId(), outW = nextWire();
-      holder.push({ id, target: 'Boolean_Not\\.vix', cfg: [], ins: { A: a }, outW });
-      return outW;
+      const a = cond(e.e), id = nid(), out = wid();
+      dataBlocks.push({ id, target: 'Boolean_Not\\.vix', cfg: [], ins: { A: a }, out });
+      wireSrc[out] = id + ':Result';
+      return out;
     }
     if (e.k === 'sensor' && e.what === 'touch') {
-      const id = nextId(), outW = nextWire();
-      holder.push({ id, target: 'TouchCompare\\.vix', cfg: [['Port', '1.2']], outW });
-      return outW;
+      const id = nid(), out = wid();
+      dataBlocks.push({ id, target: 'TouchCompare\\.vix', cfg: [['Port', '1.2']], ins: {}, out });
+      wireSrc[out] = id + ':Result';
+      return out;
     }
     return null;
   }
 
-  function renderCond(list, pad) {
-    let s = '';
-    for (const b of list) {
-      s += pad + '<ConfigurableMethodCall Id="' + b.id + '" Bounds="' + x + ' 35 101 91" Target="' + b.target + '">\n';
-      for (const [name, val] of b.cfg) {
-        s += pad + '    <ConfigurableMethodTerminal ConfiguredValue="' + esc(val) + '">\n        <Terminal Id="' + esc(name) + '" Direction="Input" DataType="Single" Hotspot="0.5 1" Bounds="0 0 0 0" />\n    </ConfigurableMethodTerminal>\n';
-      }
-      if (b.ins) for (const [name, wref] of Object.entries(b.ins)) {
-        if (!wref) continue;
-        s += pad + '    <ConfigurableMethodTerminal>\n        <Terminal Id="' + name + '" Direction="Input" Wire="' + wref + '" DataType="Boolean" Hotspot="0.5 1" Bounds="0 0 0 0" />\n    </ConfigurableMethodTerminal>\n';
-      }
-      s += pad + '    <Terminal Id="Result" Direction="Output" Wire="' + b.outW + '" DataType="Boolean" Hotspot="0.5 1" Bounds="0 0 0 0" />\n';
-      s += pad + '</ConfigurableMethodCall>\n';
-      x += 120;
-    }
-    return s;
-  }
+  const startId = nid();
+  let prev = wid();                       // StartBlock 的 SequenceOut
+  const startWire = prev;
+  let prevRef = startId + ':SequenceOut'; // 上一段的來源端點
 
-  function renderList(list, pad) {
-    let body = '';
+  function emit(list) {
     for (const s of list) {
       if (s.k === 'wait_until' || s.k === 'loop_forever' || s.k === 'loop_n') {
-        const id = nextId(), loopOut = nextWire(), idxId = nextId(), idxOut = nextWire();
-        body += pad + '<ConfigurableWhileLoop Id="' + id + '" Bounds="' + x + ' 35 600 176" DiagramId="D' + id + '" InterruptName="01">\n';
-        body += pad + '    <Terminal Id="SequenceIn" Direction="Input" Wire="' + prev + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="0 0.5" Bounds="0 84 18 18" />\n';
-        body += pad + '    <Terminal Id="SequenceOut" Direction="Output" Wire="' + loopOut + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="580 84 18 18" />\n';
-        body += pad + '    <ConfigurableWhileLoop.BuiltInMethod CallType="LoopIndex">\n';
-        body += pad + '        <ConfigurableMethodCall Id="' + idxId + '" Bounds="0 41 47 91" Target="LoopIndex\\.vix">\n';
-        body += pad + '            <ConfigurableMethodTerminal ConfiguredValue="' + (s.k === 'loop_n' ? s.count : 0) + '">\n                <Terminal Id="LoopIterationCount" Direction="Input" DataType="Int32" Hotspot="0.5 1" Bounds="0 0 0 0" />\n            </ConfigurableMethodTerminal>\n';
-        body += pad + '            <Terminal Id="SequenceOut" Direction="Output" Wire="' + idxOut + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="29 33 18 18" />\n';
-        body += pad + '        </ConfigurableMethodCall>\n';
-        body += pad + '    </ConfigurableWhileLoop.BuiltInMethod>\n';
-        if (s.cond) {
-          const holder = [];
-          const condW = condBlocks(s.cond, pad, holder);
-          body += renderCond(holder, pad + '    ');
-          const stopId = nextId();
-          body += pad + '    <ConfigurableWhileLoop.BuiltInMethod CallType="StopCondition">\n';
-          body += pad + '        <ConfigurableMethodCall Id="' + stopId + '" Bounds="500 41 85 91" Target="StopIfTrue\\.vix">\n';
-          body += pad + '            <ConfigurableMethodTerminal ConfiguredValue="True">\n                <Terminal Id="Do\\ Stop" Direction="Input" Wire="' + (condW || '') + '" DataType="Boolean" Hotspot="0.5 1" Bounds="54 56 30 27" />\n            </ConfigurableMethodTerminal>\n';
-          body += pad + '        </ConfigurableMethodCall>\n';
-          body += pad + '    </ConfigurableWhileLoop.BuiltInMethod>\n';
-        }
-        const savedPrev = prev;
-        prev = idxOut;
-        body += renderList(s.body || [], pad + '    ');
-        prev = loopOut;
-        body += pad + '</ConfigurableWhileLoop>\n';
-        x += 160;
+        const id = nid(), idxId = nid(), idxOut = wid(), out = wid();
+        const condW = s.cond ? cond(s.cond) : null;
+        const loop = { kind: 'loop', id, idxId, idxOut, condW, count: s.k === 'loop_n' ? (s.count || 0) : 0,
+                       seqIn: prev, seqOut: out, from: prevRef, body: s.body || [] };
+        // 先建 body，body 的第一條線要指向 idxOut
+        const savedPrev = prev, savedRef = prevRef;
+        prev = idxOut; prevRef = idxId + ':SequenceOut';
+        emit(loop.body);
+        prev = out; prevRef = id + ':SequenceOut';
+        blocks.push(loop);
         continue;
       }
-      const outW = nextWire();
       let target = null, cfg = [];
-      if (s.k === 'motor_power') { target = 'MotorUnlimited\\.vix'; cfg = [['MotorPort', '1.' + s.port], ['Speed', Number((s.power && s.power.v) || 0)]]; }
+      if (s.k === 'motor_power') { target = 'MotorUnlimited\\.vix'; cfg = [['MotorPort', '1.' + s.port], ['Speed', numOf(s.power)]]; }
       else if (s.k === 'motor_stop') { target = 'MotorStop\\.vix'; cfg = [['MotorPort', '1.' + s.port]]; }
-      else if (s.k === 'call') { target = esc(s.name) + '\\.ev3p'; }
-      if (!target) continue;
-      body += pad + '<ConfigurableMethodCall Id="' + nextId() + '" Bounds="' + x + ' 35 101 91" Target="' + target + '">\n';
-      for (const [name, val] of cfg) {
-        body += pad + '    <ConfigurableMethodTerminal ConfiguredValue="' + esc(val) + '">\n        <Terminal Id="' + esc(name) + '" Direction="Input" DataType="Single" Hotspot="0.5 1" Bounds="0 0 0 0" />\n    </ConfigurableMethodTerminal>\n';
-      }
-      body += pad + '    <Terminal Id="SequenceIn" Direction="Input" Wire="' + prev + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="0 0.5" Bounds="0 33 18 18" />\n';
-      body += pad + '    <Terminal Id="SequenceOut" Direction="Output" Wire="' + outW + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="83 33 18 18" />\n';
-      body += pad + '</ConfigurableMethodCall>\n';
-      prev = outW;
-      x += 120;
+      else if (s.k === 'rotation_reset') { target = 'RotationReset\\.vix'; cfg = [['MotorPort', '1.' + s.port]]; }
+      else if (s.k === 'motor_degrees') { target = 'MediumMotorDistance\\.vix'; cfg = [['MotorPort', '1.' + s.port], ['Degrees', numOf(s.degrees)], ['Speed', numOf(s.speed) || 50]]; }
+      else if (s.k === 'motor_time') { target = 'MediumMotorTime\\.vix'; cfg = [['MotorPort', '1.' + s.port], ['Time', numOf(s.ms) || 1000], ['Speed', numOf(s.speed) || 50]]; }
+      else if (s.k === 'move_stop') { target = 'MoveTankStop\\.vix'; }
+      else if (s.k === 'move_tank') { target = 'MoveTankOn\\.vix'; cfg = [['Left', Number(s.left || 0)], ['Right', Number(s.right || 0)]]; }
+      else if (s.k === 'call') { target = escName(s.name) + '\\.ev3p'; }
+      else { if (warn) warn(tr('EV3 沒有對應的積木，已略過：{0}', s.k)); continue; }
+      const id = nid(), out = wid();
+      blocks.push({ id, target, cfg, seqIn: prev, seqOut: out, from: prevRef });
+      prev = out; prevRef = id + ':SequenceOut';
     }
-    return body;
+  }
+  emit(seq);
+
+  let xml = ev3XmlHeaderV();
+  xml += '                <StartBlock Id="' + startId + '" Bounds="129 35 70 91" Target="X3\\.Lib:StartBlockTest">\n';
+  xml += '                    <ConfigurableMethodTerminal>\n                        <Terminal Id="Result" Direction="Output" DataType="Boolean" Hotspot="0.5 1" Bounds="0 0 0 0" />\n                    </ConfigurableMethodTerminal>\n';
+  xml += '                    <Terminal Id="SequenceOut" Direction="Output" Wire="' + startWire + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="52 33 18 18" />\n';
+  xml += '                </StartBlock>\n';
+
+  let x = 245;
+  for (const b of blocks) {
+    if (b.kind === 'loop') {
+      xml += '                <ConfigurableWhileLoop Id="' + b.id + '" Bounds="' + x + ' 35 600 176" DiagramId="D' + b.id + '" InterruptName="01">\n';
+      xml += '                    <Terminal Id="SequenceIn" Direction="Input" Wire="' + b.seqIn + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="0 0.5" Bounds="0 84 18 18" />\n';
+      xml += '                    <Terminal Id="SequenceOut" Direction="Output" Wire="' + b.seqOut + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="580 84 18 18" />\n';
+      xml += '                    <ConfigurableWhileLoop.BuiltInMethod CallType="LoopIndex">\n';
+      xml += '                        <ConfigurableMethodCall Id="' + b.idxId + '" Bounds="0 41 47 91" Target="LoopIndex\\.vix">\n';
+      xml += '                            <ConfigurableMethodTerminal ConfiguredValue="' + b.count + '">\n                                <Terminal Id="LoopIterationCount" Direction="Input" DataType="Int32" Hotspot="0.5 1" Bounds="0 0 0 0" />\n                            </ConfigurableMethodTerminal>\n';
+      xml += '                            <Terminal Id="SequenceOut" Direction="Output" Wire="' + b.idxOut + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="29 33 18 18" />\n';
+      xml += '                        </ConfigurableMethodCall>\n';
+      xml += '                    </ConfigurableWhileLoop.BuiltInMethod>\n';
+      if (b.condW) {
+        const stopId = nid();
+        xml += '                    <ConfigurableWhileLoop.BuiltInMethod CallType="StopCondition">\n';
+        xml += '                        <ConfigurableMethodCall Id="' + stopId + '" Bounds="500 41 85 91" Target="StopIfTrue\\.vix">\n';
+        xml += '                            <ConfigurableMethodTerminal ConfiguredValue="True">\n                                <Terminal Id="Do\\ Stop" Direction="Input" Wire="' + b.condW + '" DataType="Boolean" Hotspot="0.5 1" Bounds="54 56 30 27" />\n                            </ConfigurableMethodTerminal>\n';
+        xml += '                        </ConfigurableMethodCall>\n';
+        xml += '                    </ConfigurableWhileLoop.BuiltInMethod>\n';
+      }
+      xml += '                </ConfigurableWhileLoop>\n';
+      x += 160;
+      continue;
+    }
+    xml += '                <ConfigurableMethodCall Id="' + b.id + '" Bounds="' + x + ' 35 101 91" Target="' + b.target + '">\n';
+    for (const [k, v] of b.cfg) {
+      xml += '                    <ConfigurableMethodTerminal ConfiguredValue="' + v + '">\n                        <Terminal Id="' + escName(k) + '" Direction="Input" DataType="Single" Hotspot="0.5 1" Bounds="0 0 0 0" />\n                    </ConfigurableMethodTerminal>\n';
+    }
+    xml += '                    <Terminal Id="SequenceIn" Direction="Input" Wire="' + b.seqIn + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="0 0.5" Bounds="0 33 18 18" />\n';
+    xml += '                    <Terminal Id="SequenceOut" Direction="Output" Wire="' + b.seqOut + '" DataType="NationalInstruments:SourceModel:DataTypes:X3SequenceWireDataType" Hotspot="1 0.5" Bounds="83 33 18 18" />\n';
+    xml += '                </ConfigurableMethodCall>\n';
+    x += 120;
+  }
+  // 條件/布林積木
+  for (const b of dataBlocks) {
+    xml += '                <ConfigurableMethodCall Id="' + b.id + '" Bounds="' + x + ' 200 101 91" Target="' + b.target + '">\n';
+    for (const [k, v] of b.cfg) {
+      xml += '                    <ConfigurableMethodTerminal ConfiguredValue="' + v + '">\n                        <Terminal Id="' + escName(k) + '" Direction="Input" DataType="Single" Hotspot="0.5 1" Bounds="0 0 0 0" />\n                    </ConfigurableMethodTerminal>\n';
+    }
+    for (const [k, wref] of Object.entries(b.ins || {})) {
+      if (!wref) continue;
+      xml += '                    <ConfigurableMethodTerminal>\n                        <Terminal Id="' + k + '" Direction="Input" Wire="' + wref + '" DataType="Boolean" Hotspot="0.5 1" Bounds="0 0 0 0" />\n                    </ConfigurableMethodTerminal>\n';
+    }
+    xml += '                    <Terminal Id="Result" Direction="Output" Wire="' + b.out + '" DataType="Boolean" Hotspot="0.5 1" Bounds="0 0 0 0" />\n';
+    xml += '                </ConfigurableMethodCall>\n';
+    x += 120;
   }
 
-  xml += renderList(seq, '                ');
-  xml += ev3XmlFooter();
+  // Wire 連線
+  const pushWire = (id, from, to) => {
+    xml += '                <Wire Id="' + id + '" Joints="N(' + from + ') h(23) v(30) N(' + to + ')" />\n';
+  };
+  // 1) 序列線
+  for (const b of blocks) pushWire(b.seqIn, b.from, b.id + ':SequenceIn');
+  // 2) 條件積木的輸入線
+  for (const b of dataBlocks) {
+    for (const [k, wref] of Object.entries(b.ins || {})) {
+      if (wref) pushWire(wref, wireSrc[wref] || 'SRC:Result', b.id + ':' + k);
+    }
+  }
+  xml += ev3XmlFooterV();
   return xml;
+}
+function ev3XmlHeaderV() { return ev3XmlHeader(); }
+function ev3XmlFooterV() { return ev3XmlFooter(); }
+
+
+/* ---------- EV3 專案骨架（取自 EV3 Lab 產生的空白專案，base64） ---------- */
+const EV3_TEMPLATE = {
+  "Project.lvprojx": '77u/PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4NCjxTb3VyY2VGaWxlIFZlcnNpb249IjEuMC4yLjEwIiB4bWxucz0iaHR0cDovL3d3dy5uaS5jb20vU291cmNlTW9kZWwueHNkIj4NCiAgICA8TmFtZXNwYWNlIE5hbWU9IkRlZmF1bHQiPg0KICAgICAgICA8UHJvamVjdCB4bWxucz0iaHR0cDovL3d3dy5uaS5jb20vUHJvamVjdC54c2QiPg0KICAgICAgICAgICAgPFRhcmdldCBEb2N1bWVudFR5cGVJZGVudGlmaWVyPSJWSVZNVGFyZ2V0IiBOYW1lPSJWSVwgVmlydHVhbFwgTWFjaGluZSI+DQogICAgICAgICAgICAgICAgPFByb2plY3RSZWZlcmVuY2UgUmVmZXJlbmNlTmFtZT0iTmF0aW9uYWxJbnN0cnVtZW50cy5WSS5WaXJ0dWFsTWFjaGluZS5SdW50aW1lLCBWZXJzaW9uPTAuMC4wLjAiIFJlZmVyZW5jZVBhdGg9IiIgLz4NCiAgICAgICAgICAgICAgICA8UHJvamVjdFJlZmVyZW5jZSBSZWZlcmVuY2VOYW1lPSJOYXRpb25hbEluc3RydW1lbnRzLkxhYlZJRVcuQ29yZVJ1bnRpbWUsIFZlcnNpb249MC4wLjAuMCIgUmVmZXJlbmNlUGF0aD0iIiAvPg0KICAgICAgICAgICAgICAgIDxTb3VyY2VGaWxlUmVmZXJlbmNlIFN0b3JhZ2VQYXRoPSJBY3Rpdml0eS54M2EiIFJlbGF0aXZlU3RvcmFnZVBhdGg9IkFjdGl2aXR5LngzYSIgRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iTmF0aW9uYWxJbnN0cnVtZW50cy5HdWlkZWRIZWxwRnJhbWV3b3JrLk1vZGVsLkd1aWRlZEhlbHAiIE5hbWU9IkFjdGl2aXR5XC54M2EiIC8+DQogICAgICAgICAgICAgICAgPFNvdXJjZUZpbGVSZWZlcmVuY2UgU3RvcmFnZVBhdGg9IjY2NjYuZXYzcCIgUmVsYXRpdmVTdG9yYWdlUGF0aD0iNjY2Ni5ldjNwIiBPdmVycmlkaW5nRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iWDNWSURvY3VtZW50IiBEb2N1bWVudFR5cGVJZGVudGlmaWVyPSJOYXRpb25hbEluc3RydW1lbnRzLkxhYlZJRVcuVkkuTW9kZWxpbmcuVmlydHVhbEluc3RydW1lbnQiIE5hbWU9Ilw2NjY2XC5ldjNwIiAvPg0KICAgICAgICAgICAgICAgIDxEZWZpbml0aW9uUmVmZXJlbmNlIERvY3VtZW50VHlwZUlkZW50aWZpZXI9Ik5hdGlvbmFsSW5zdHJ1bWVudHMuRXh0ZXJuYWxGaWxlU3VwcG9ydC5Nb2RlbGluZy5FeHRlcm5hbEZpbGVUeXBlIiBOYW1lPSJBY3Rpdml0eUFzc2V0c1wubGF6IiBCaW5kaW5ncz0iRW52b3ksRGVmaW5pdGlvblJlZmVyZW5jZSxFbWJlZGRlZFJlZmVyZW5jZSxQcm9qZWN0SXRlbURyYWdEcm9wRGVmYXVsdFNlcnZpY2UiIC8+DQogICAgICAgICAgICAgICAgPERlZmluaXRpb25SZWZlcmVuY2UgRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iTmF0aW9uYWxJbnN0cnVtZW50cy5YMy5BcHAuWDNGb2xkZXJMb2FkZXJEZWZpbml0aW9uIiBOYW1lPSJ2aVwubGliXyIgQmluZGluZ3M9IkVudm95LERlZmluaXRpb25SZWZlcmVuY2UsRW1iZWRkZWRSZWZlcmVuY2UiIC8+DQogICAgICAgICAgICAgICAgPERlZmluaXRpb25SZWZlcmVuY2UgRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iTmF0aW9uYWxJbnN0cnVtZW50cy5FeHRlcm5hbEZpbGVTdXBwb3J0Lk1vZGVsaW5nLkV4dGVybmFsRmlsZVR5cGUiIE5hbWU9Il9fX1Byb2plY3RUaXRsZSIgQmluZGluZ3M9IkVudm95LERlZmluaXRpb25SZWZlcmVuY2UsRW1iZWRkZWRSZWZlcmVuY2UsUHJvamVjdEl0ZW1EcmFnRHJvcERlZmF1bHRTZXJ2aWNlIiAvPg0KICAgICAgICAgICAgICAgIDxEZWZpbml0aW9uUmVmZXJlbmNlIERvY3VtZW50VHlwZUlkZW50aWZpZXI9Ik5hdGlvbmFsSW5zdHJ1bWVudHMuRXh0ZXJuYWxGaWxlU3VwcG9ydC5Nb2RlbGluZy5FeHRlcm5hbEZpbGVUeXBlIiBOYW1lPSJfX19Db3B5cmlnaHRZZWFyIiBCaW5kaW5ncz0iRW52b3ksRGVmaW5pdGlvblJlZmVyZW5jZSxFbWJlZGRlZFJlZmVyZW5jZSxQcm9qZWN0SXRlbURyYWdEcm9wRGVmYXVsdFNlcnZpY2UiIC8+DQogICAgICAgICAgICAgICAgPFNvdXJjZUZpbGVSZWZlcmVuY2UgU3RvcmFnZVBhdGg9IkdPLmV2M3AiIFJlbGF0aXZlU3RvcmFnZVBhdGg9IkdPLmV2M3AiIE92ZXJyaWRpbmdEb2N1bWVudFR5cGVJZGVudGlmaWVyPSJYM1ZJRG9jdW1lbnQiIERvY3VtZW50VHlwZUlkZW50aWZpZXI9Ik5hdGlvbmFsSW5zdHJ1bWVudHMuTGFiVklFVy5WSS5Nb2RlbGluZy5WaXJ0dWFsSW5zdHJ1bWVudCIgTmFtZT0iR09cLmV2M3AiIEJpbmRpbmdzPSJFbnZveSxEZWZpbml0aW9uUmVmZXJlbmNlLFNvdXJjZUZpbGVSZWZlcmVuY2UsWDNWSURvY3VtZW50IiAvPg0KICAgICAgICAgICAgICAgIDxTb3VyY2VGaWxlUmVmZXJlbmNlIFN0b3JhZ2VQYXRoPSJCQUNLLmV2M3AiIFJlbGF0aXZlU3RvcmFnZVBhdGg9IkJBQ0suZXYzcCIgT3ZlcnJpZGluZ0RvY3VtZW50VHlwZUlkZW50aWZpZXI9IlgzVklEb2N1bWVudCIgRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iTmF0aW9uYWxJbnN0cnVtZW50cy5MYWJWSUVXLlZJLk1vZGVsaW5nLlZpcnR1YWxJbnN0cnVtZW50IiBOYW1lPSJCQUNLXC5ldjNwIiBCaW5kaW5ncz0iRW52b3ksRGVmaW5pdGlvblJlZmVyZW5jZSxTb3VyY2VGaWxlUmVmZXJlbmNlLFgzVklEb2N1bWVudCIgLz4NCiAgICAgICAgICAgICAgICA8U291cmNlRmlsZVJlZmVyZW5jZSBTdG9yYWdlUGF0aD0iTC5ldjNwIiBSZWxhdGl2ZVN0b3JhZ2VQYXRoPSJMLmV2M3AiIE92ZXJyaWRpbmdEb2N1bWVudFR5cGVJZGVudGlmaWVyPSJYM1ZJRG9jdW1lbnQiIERvY3VtZW50VHlwZUlkZW50aWZpZXI9Ik5hdGlvbmFsSW5zdHJ1bWVudHMuTGFiVklFVy5WSS5Nb2RlbGluZy5WaXJ0dWFsSW5zdHJ1bWVudCIgTmFtZT0iTFwuZXYzcCIgQmluZGluZ3M9IkVudm95LERlZmluaXRpb25SZWZlcmVuY2UsU291cmNlRmlsZVJlZmVyZW5jZSxYM1ZJRG9jdW1lbnQiIC8+DQogICAgICAgICAgICAgICAgPFNvdXJjZUZpbGVSZWZlcmVuY2UgU3RvcmFnZVBhdGg9IlIuZXYzcCIgUmVsYXRpdmVTdG9yYWdlUGF0aD0iUi5ldjNwIiBPdmVycmlkaW5nRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iWDNWSURvY3VtZW50IiBEb2N1bWVudFR5cGVJZGVudGlmaWVyPSJOYXRpb25hbEluc3RydW1lbnRzLkxhYlZJRVcuVkkuTW9kZWxpbmcuVmlydHVhbEluc3RydW1lbnQiIE5hbWU9IlJcLmV2M3AiIEJpbmRpbmdzPSJFbnZveSxEZWZpbml0aW9uUmVmZXJlbmNlLFNvdXJjZUZpbGVSZWZlcmVuY2UsWDNWSURvY3VtZW50IiAvPg0KICAgICAgICAgICAgICAgIDxTb3VyY2VGaWxlUmVmZXJlbmNlIFN0b3JhZ2VQYXRoPSJTVE9QLmV2M3AiIFJlbGF0aXZlU3RvcmFnZVBhdGg9IlNUT1AuZXYzcCIgT3ZlcnJpZGluZ0RvY3VtZW50VHlwZUlkZW50aWZpZXI9IlgzVklEb2N1bWVudCIgRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iTmF0aW9uYWxJbnN0cnVtZW50cy5MYWJWSUVXLlZJLk1vZGVsaW5nLlZpcnR1YWxJbnN0cnVtZW50IiBOYW1lPSJTVE9QXC5ldjNwIiBCaW5kaW5ncz0iRW52b3ksRGVmaW5pdGlvblJlZmVyZW5jZSxTb3VyY2VGaWxlUmVmZXJlbmNlLFgzVklEb2N1bWVudCIgLz4NCiAgICAgICAgICAgICAgICA8RGVmaW5pdGlvblJlZmVyZW5jZSBEb2N1bWVudFR5cGVJZGVudGlmaWVyPSJOYXRpb25hbEluc3RydW1lbnRzLkV4dGVybmFsRmlsZVN1cHBvcnQuTW9kZWxpbmcuRXh0ZXJuYWxGaWxlVHlwZSIgTmFtZT0iU1RPUFwuZXYzcFwubWJ4bWwiIEJpbmRpbmdzPSJFbnZveSxEZWZpbml0aW9uUmVmZXJlbmNlLEVtYmVkZGVkUmVmZXJlbmNlLFByb2plY3RJdGVtRHJhZ0Ryb3BEZWZhdWx0U2VydmljZSIgLz4NCiAgICAgICAgICAgICAgICA8RGVmaW5pdGlvblJlZmVyZW5jZSBEb2N1bWVudFR5cGVJZGVudGlmaWVyPSJOYXRpb25hbEluc3RydW1lbnRzLkV4dGVybmFsRmlsZVN1cHBvcnQuTW9kZWxpbmcuRXh0ZXJuYWxGaWxlVHlwZSIgTmFtZT0iUlwuZXYzcFwubWJ4bWwiIEJpbmRpbmdzPSJFbnZveSxEZWZpbml0aW9uUmVmZXJlbmNlLEVtYmVkZGVkUmVmZXJlbmNlLFByb2plY3RJdGVtRHJhZ0Ryb3BEZWZhdWx0U2VydmljZSIgLz4NCiAgICAgICAgICAgICAgICA8RGVmaW5pdGlvblJlZmVyZW5jZSBEb2N1bWVudFR5cGVJZGVudGlmaWVyPSJOYXRpb25hbEluc3RydW1lbnRzLkV4dGVybmFsRmlsZVN1cHBvcnQuTW9kZWxpbmcuRXh0ZXJuYWxGaWxlVHlwZSIgTmFtZT0iR09cLmV2M3BcLm1ieG1sIiBCaW5kaW5ncz0iRW52b3ksRGVmaW5pdGlvblJlZmVyZW5jZSxFbWJlZGRlZFJlZmVyZW5jZSxQcm9qZWN0SXRlbURyYWdEcm9wRGVmYXVsdFNlcnZpY2UiIC8+DQogICAgICAgICAgICAgICAgPERlZmluaXRpb25SZWZlcmVuY2UgRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iTmF0aW9uYWxJbnN0cnVtZW50cy5FeHRlcm5hbEZpbGVTdXBwb3J0Lk1vZGVsaW5nLkV4dGVybmFsRmlsZVR5cGUiIE5hbWU9IkJBQ0tcLmV2M3BcLm1ieG1sIiBCaW5kaW5ncz0iRW52b3ksRGVmaW5pdGlvblJlZmVyZW5jZSxFbWJlZGRlZFJlZmVyZW5jZSxQcm9qZWN0SXRlbURyYWdEcm9wRGVmYXVsdFNlcnZpY2UiIC8+DQogICAgICAgICAgICAgICAgPERlZmluaXRpb25SZWZlcmVuY2UgRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iTmF0aW9uYWxJbnN0cnVtZW50cy5FeHRlcm5hbEZpbGVTdXBwb3J0Lk1vZGVsaW5nLkV4dGVybmFsRmlsZVR5cGUiIE5hbWU9IkxcLmV2M3BcLm1ieG1sIiBCaW5kaW5ncz0iRW52b3ksRGVmaW5pdGlvblJlZmVyZW5jZSxFbWJlZGRlZFJlZmVyZW5jZSxQcm9qZWN0SXRlbURyYWdEcm9wRGVmYXVsdFNlcnZpY2UiIC8+DQogICAgICAgICAgICAgICAgPERlZmluaXRpb25SZWZlcmVuY2UgRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iTmF0aW9uYWxJbnN0cnVtZW50cy5FeHRlcm5hbEZpbGVTdXBwb3J0Lk1vZGVsaW5nLkV4dGVybmFsRmlsZVR5cGUiIE5hbWU9IkhlbGxvXC5yc2YiIEJpbmRpbmdzPSJFbnZveSxEZWZpbml0aW9uUmVmZXJlbmNlLEVtYmVkZGVkUmVmZXJlbmNlLFByb2plY3RJdGVtRHJhZ0Ryb3BEZWZhdWx0U2VydmljZSIgLz4NCiAgICAgICAgICAgICAgICA8U291cmNlRmlsZVJlZmVyZW5jZSBTdG9yYWdlUGF0aD0iVHVybi5ldjNwIiBSZWxhdGl2ZVN0b3JhZ2VQYXRoPSJUdXJuLmV2M3AiIE92ZXJyaWRpbmdEb2N1bWVudFR5cGVJZGVudGlmaWVyPSJYM1ZJRG9jdW1lbnQiIERvY3VtZW50VHlwZUlkZW50aWZpZXI9Ik5hdGlvbmFsSW5zdHJ1bWVudHMuTGFiVklFVy5WSS5Nb2RlbGluZy5WaXJ0dWFsSW5zdHJ1bWVudCIgTmFtZT0iVHVyblwuZXYzcCIgQmluZGluZ3M9IkVudm95LERlZmluaXRpb25SZWZlcmVuY2UsU291cmNlRmlsZVJlZmVyZW5jZSxYM1ZJRG9jdW1lbnQiIC8+DQogICAgICAgICAgICAgICAgPERlZmluaXRpb25SZWZlcmVuY2UgRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iTmF0aW9uYWxJbnN0cnVtZW50cy5FeHRlcm5hbEZpbGVTdXBwb3J0Lk1vZGVsaW5nLkV4dGVybmFsRmlsZVR5cGUiIE5hbWU9IlR1cm5cLmV2M3BcLm1ieG1sIiBCaW5kaW5ncz0iRW52b3ksRGVmaW5pdGlvblJlZmVyZW5jZSxFbWJlZGRlZFJlZmVyZW5jZSxQcm9qZWN0SXRlbURyYWdEcm9wRGVmYXVsdFNlcnZpY2UiIC8+DQogICAgICAgICAgICAgICAgPERlZmluaXRpb25SZWZlcmVuY2UgRG9jdW1lbnRUeXBlSWRlbnRpZmllcj0iTmF0aW9uYWxJbnN0cnVtZW50cy5YMy5BcHAuWDNGb2xkZXJMb2FkZXJEZWZpbml0aW9uIiBOYW1lPSJ2aVwubGliX1BCUiIgQmluZGluZ3M9IkVudm95LERlZmluaXRpb25SZWZlcmVuY2UsRW1iZWRkZWRSZWZlcmVuY2UiIC8+DQogICAgICAgICAgICA8L1RhcmdldD4NCiAgICAgICAgICAgIDxQcm9qZWN0U2V0dGluZ3M+DQogICAgICAgICAgICAgICAgPE5hbWVkR2xvYmFsRGF0YSB4bWxucz0iaHR0cDovL3d3dy5uaS5jb20vWDNOYW1lZEdsb2JhbERhdGEueHNkIiAvPg0KICAgICAgICAgICAgICAgIDxQcm9qZWN0T3JpZ2luIFBhdGg9ImVuLUdCL0ludGVybmFsL0ZyZWVQbGF5UHJvZ3JhbS5ldjMiIHhtbG5zPSJodHRwOi8vd3d3Lm5pLmNvbS9YM1Byb2plY3RPcmlnaW4ueHNkIiAvPg0KICAgICAgICAgICAgICAgIDxEYWlzeUNoYWluTW9kZSBPbj0iRmFsc2UiIHhtbG5zPSJodHRwOi8vd3d3Lm5pLmNvbS9YM1Byb2plY3RQcm9wZXJ0aWVzTW9kZWwueHNkIiAvPg0KICAgICAgICAgICAgPC9Qcm9qZWN0U2V0dGluZ3M+DQogICAgICAgIDwvUHJvamVjdD4NCiAgICA8L05hbWVzcGFjZT4NCiAgICA8TmFtZXNwYWNlIE5hbWU9IlZJXCBWaXJ0dWFsXCBNYWNoaW5lIj4NCiAgICAgICAgPFZJVk1UYXJnZXQgeG1sbnM9Imh0dHA6Ly93d3cubmkuY29tL1ZJVk1UYXJnZXQueHNkIiAvPg0KICAgIDwvTmFtZXNwYWNlPg0KICAgIDxOYW1lc3BhY2UgTmFtZT0iQWN0aXZpdHlBc3NldHNcLmxheiI+DQogICAgICAgIDxFeHRlcm5hbEZpbGUgeG1sbnM9Imh0dHA6Ly93d3cubmkuY29tL0V4dGVybmFsRmlsZS54c2QiPg0KICAgICAgICAgICAgPFJlbGF0aXZlU3RvcmFnZVBhdGg+QWN0aXZpdHlBc3NldHMubGF6PC9SZWxhdGl2ZVN0b3JhZ2VQYXRoPg0KICAgICAgICAgICAgPFN0b3JhZ2VQYXRoPjwvU3RvcmFnZVBhdGg+DQogICAgICAgIDwvRXh0ZXJuYWxGaWxlPg0KICAgIDwvTmFtZXNwYWNlPg0KICAgIDxOYW1lc3BhY2UgTmFtZT0idmlcLmxpYl8iPg0KICAgICAgICA8TG9hZGVyRGVmaW5pdGlvbiB4bWxucz0iaHR0cDovL3d3dy5uaS5jb20vTG9hZGVyRGVmaW5pdGlvbi54c2QiPg0KICAgICAgICAgICAgPFR5cGU+Rm9sZGVyTG9hZGVyRGVmaW5pdGlvbjwvVHlwZT4NCiAgICAgICAgICAgIDxOYW1lPnZpLmxpYl88L05hbWU+DQogICAgICAgICAgICA8TG9jYXRpb24gLz4NCiAgICAgICAgPC9Mb2FkZXJEZWZpbml0aW9uPg0KICAgIDwvTmFtZXNwYWNlPg0KICAgIDxOYW1lc3BhY2UgTmFtZT0iX19fUHJvamVjdFRpdGxlIj4NCiAgICAgICAgPEV4dGVybmFsRmlsZSB4bWxucz0iaHR0cDovL3d3dy5uaS5jb20vRXh0ZXJuYWxGaWxlLnhzZCI+DQogICAgICAgICAgICA8UmVsYXRpdmVTdG9yYWdlUGF0aD5fX19Qcm9qZWN0VGl0bGU8L1JlbGF0aXZlU3RvcmFnZVBhdGg+DQogICAgICAgICAgICA8U3RvcmFnZVBhdGg+PC9TdG9yYWdlUGF0aD4NCiAgICAgICAgPC9FeHRlcm5hbEZpbGU+DQogICAgPC9OYW1lc3BhY2U+DQogICAgPE5hbWVzcGFjZSBOYW1lPSJfX19Db3B5cmlnaHRZZWFyIj4NCiAgICAgICAgPEV4dGVybmFsRmlsZSB4bWxucz0iaHR0cDovL3d3dy5uaS5jb20vRXh0ZXJuYWxGaWxlLnhzZCI+DQogICAgICAgICAgICA8UmVsYXRpdmVTdG9yYWdlUGF0aD5fX19Db3B5cmlnaHRZZWFyPC9SZWxhdGl2ZVN0b3JhZ2VQYXRoPg0KICAgICAgICAgICAgPFN0b3JhZ2VQYXRoPjwvU3RvcmFnZVBhdGg+DQogICAgICAgIDwvRXh0ZXJuYWxGaWxlPg0KICAgIDwvTmFtZXNwYWNlPg0KICAgIDxOYW1lc3BhY2UgTmFtZT0iU1RPUFwuZXYzcFwubWJ4bWwiPg0KICAgICAgICA8RXh0ZXJuYWxGaWxlIHhtbG5zPSJodHRwOi8vd3d3Lm5pLmNvbS9FeHRlcm5hbEZpbGUueHNkIj4NCiAgICAgICAgICAgIDxSZWxhdGl2ZVN0b3JhZ2VQYXRoPlNUT1AuZXYzcC5tYnhtbDwvUmVsYXRpdmVTdG9yYWdlUGF0aD4NCiAgICAgICAgICAgIDxTdG9yYWdlUGF0aD48L1N0b3JhZ2VQYXRoPg0KICAgICAgICA8L0V4dGVybmFsRmlsZT4NCiAgICA8L05hbWVzcGFjZT4NCiAgICA8TmFtZXNwYWNlIE5hbWU9IlJcLmV2M3BcLm1ieG1sIj4NCiAgICAgICAgPEV4dGVybmFsRmlsZSB4bWxucz0iaHR0cDovL3d3dy5uaS5jb20vRXh0ZXJuYWxGaWxlLnhzZCI+DQogICAgICAgICAgICA8UmVsYXRpdmVTdG9yYWdlUGF0aD5SLmV2M3AubWJ4bWw8L1JlbGF0aXZlU3RvcmFnZVBhdGg+DQogICAgICAgICAgICA8U3RvcmFnZVBhdGg+PC9TdG9yYWdlUGF0aD4NCiAgICAgICAgPC9FeHRlcm5hbEZpbGU+DQogICAgPC9OYW1lc3BhY2U+DQogICAgPE5hbWVzcGFjZSBOYW1lPSJHT1wuZXYzcFwubWJ4bWwiPg0KICAgICAgICA8RXh0ZXJuYWxGaWxlIHhtbG5zPSJodHRwOi8vd3d3Lm5pLmNvbS9FeHRlcm5hbEZpbGUueHNkIj4NCiAgICAgICAgICAgIDxSZWxhdGl2ZVN0b3JhZ2VQYXRoPkdPLmV2M3AubWJ4bWw8L1JlbGF0aXZlU3RvcmFnZVBhdGg+DQogICAgICAgICAgICA8U3RvcmFnZVBhdGg+PC9TdG9yYWdlUGF0aD4NCiAgICAgICAgPC9FeHRlcm5hbEZpbGU+DQogICAgPC9OYW1lc3BhY2U+DQogICAgPE5hbWVzcGFjZSBOYW1lPSJCQUNLXC5ldjNwXC5tYnhtbCI+DQogICAgICAgIDxFeHRlcm5hbEZpbGUgeG1sbnM9Imh0dHA6Ly93d3cubmkuY29tL0V4dGVybmFsRmlsZS54c2QiPg0KICAgICAgICAgICAgPFJlbGF0aXZlU3RvcmFnZVBhdGg+QkFDSy5ldjNwLm1ieG1sPC9SZWxhdGl2ZVN0b3JhZ2VQYXRoPg0KICAgICAgICAgICAgPFN0b3JhZ2VQYXRoPjwvU3RvcmFnZVBhdGg+DQogICAgICAgIDwvRXh0ZXJuYWxGaWxlPg0KICAgIDwvTmFtZXNwYWNlPg0KICAgIDxOYW1lc3BhY2UgTmFtZT0iTFwuZXYzcFwubWJ4bWwiPg0KICAgICAgICA8RXh0ZXJuYWxGaWxlIHhtbG5zPSJodHRwOi8vd3d3Lm5pLmNvbS9FeHRlcm5hbEZpbGUueHNkIj4NCiAgICAgICAgICAgIDxSZWxhdGl2ZVN0b3JhZ2VQYXRoPkwuZXYzcC5tYnhtbDwvUmVsYXRpdmVTdG9yYWdlUGF0aD4NCiAgICAgICAgICAgIDxTdG9yYWdlUGF0aD48L1N0b3JhZ2VQYXRoPg0KICAgICAgICA8L0V4dGVybmFsRmlsZT4NCiAgICA8L05hbWVzcGFjZT4NCiAgICA8TmFtZXNwYWNlIE5hbWU9IkhlbGxvXC5yc2YiPg0KICAgICAgICA8RXh0ZXJuYWxGaWxlIHhtbG5zPSJodHRwOi8vd3d3Lm5pLmNvbS9FeHRlcm5hbEZpbGUueHNkIj4NCiAgICAgICAgICAgIDxSZWxhdGl2ZVN0b3JhZ2VQYXRoPkhlbGxvLnJzZjwvUmVsYXRpdmVTdG9yYWdlUGF0aD4NCiAgICAgICAgICAgIDxTdG9yYWdlUGF0aD48L1N0b3JhZ2VQYXRoPg0KICAgICAgICA8L0V4dGVybmFsRmlsZT4NCiAgICA8L05hbWVzcGFjZT4NCiAgICA8TmFtZXNwYWNlIE5hbWU9IlR1cm5cLmV2M3BcLm1ieG1sIj4NCiAgICAgICAgPEV4dGVybmFsRmlsZSB4bWxucz0iaHR0cDovL3d3dy5uaS5jb20vRXh0ZXJuYWxGaWxlLnhzZCI+DQogICAgICAgICAgICA8UmVsYXRpdmVTdG9yYWdlUGF0aD5UdXJuLmV2M3AubWJ4bWw8L1JlbGF0aXZlU3RvcmFnZVBhdGg+DQogICAgICAgICAgICA8U3RvcmFnZVBhdGg+PC9TdG9yYWdlUGF0aD4NCiAgICAgICAgPC9FeHRlcm5hbEZpbGU+DQogICAgPC9OYW1lc3BhY2U+DQogICAgPE5hbWVzcGFjZSBOYW1lPSJ2aVwubGliX1BCUiI+DQogICAgICAgIDxMb2FkZXJEZWZpbml0aW9uIHhtbG5zPSJodHRwOi8vd3d3Lm5pLmNvbS9Mb2FkZXJEZWZpbml0aW9uLnhzZCI+DQogICAgICAgICAgICA8VHlwZT5Gb2xkZXJMb2FkZXJEZWZpbml0aW9uPC9UeXBlPg0KICAgICAgICAgICAgPE5hbWU+dmkubGliX1BCUjwvTmFtZT4NCiAgICAgICAgICAgIDxMb2NhdGlvbiAvPg0KICAgICAgICA8L0xvYWRlckRlZmluaXRpb24+DQogICAgPC9OYW1lc3BhY2U+DQo8L1NvdXJjZUZpbGU+',
+  "Activity.x3a": '77u/PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4NCjxTb3VyY2VGaWxlIFZlcnNpb249IjEuMC4yLjEwIiB4bWxucz0iaHR0cDovL3d3dy5uaS5jb20vU291cmNlTW9kZWwueHNkIj4NCiAgPE5hbWVzcGFjZSBOYW1lPSJQcm9qZWN0Ij4NCiAgICA8R3VpZGVkSGVscCB4bWxucz0iaHR0cDovL3d3dy5uaS5jb20vR3VpZGVkSGVscC54c2QiPg0KICAgICAgPFNsaWRlcz4NCiAgICAgICAgPFNsaWRlIEd1aWRlZEhlbHBTaXplPSJTbWFsbFZlcnRpY2FsIiBTbGlkZU5hbWU9IiIgTmV4dEJ1dHRvbkVuYWJsZWQ9IlRydWUiIE9uU2xpZGVDaGFuZ2VkPSIiIFNpZ25hdHVyZT0iTXpzYW1DQ2NZaE9wZ3d5Y0ZBZUFMYmR0OVBpSmZhd1dVOVJBN2VwcjB6am5kM0VzY1prMEFPbDBJaEVZTXUzeUgybXB4dTBEZVhRZXM4L2JWM0VqalE9PSIgVGVtcGxhdGVJRD0iRnVsbCI+DQogICAgICAgICAgPFNpbXBsZURhdGEgVW5pcXVlSUQ9IlJpY2hUZXh0VGl0bGUiIFZlcnNpb249IjAiIFVzZXJFZGl0YWJsZT0iRmFsc2UiIFdpZGVDb250cm9sPSJGYWxzZSI+DQogICAgICAgICAgICA8VGV4dD48UmljaFRleHREb2N1bWVudCBmb250c2l6ZT0iMTQiIGZvbnRmYW1pbHk9IlZlcmRhbmEiIHhtbG5zPSJodHRwOi8vd3d3Lm5pLmNvbS9BY3Rpdml0eVJpY2hUZXh0RG9jdW1lbnQueHNkIj48cD48Yj48L2I+PC9wPjwvUmljaFRleHREb2N1bWVudD48L1RleHQ+DQogICAgICAgICAgPC9TaW1wbGVEYXRhPg0KICAgICAgICAgIDxTaW1wbGVEYXRhIFVuaXF1ZUlEPSJNZWRpYSIgVmVyc2lvbj0iMCIgLz4NCiAgICAgICAgICA8Q2hpbGRyZW4+DQogICAgICAgICAgICA8U2xpZGUgR3VpZGVkSGVscFNpemU9IkxhcmdlIiBTbGlkZU5hbWU9IiIgT25TbGlkZUNoYW5nZWQ9IiIgVGVtcGxhdGVJRD0iRnVsbCI+DQogICAgICAgICAgICAgIDxTaW1wbGVEYXRhIFVuaXF1ZUlEPSJSaWNoVGV4dFRpdGxlIiBWZXJzaW9uPSIwIiBVc2VyRWRpdGFibGU9IkZhbHNlIiBXaWRlQ29udHJvbD0iRmFsc2UiPg0KICAgICAgICAgICAgICAgIDxUZXh0IC8+DQogICAgICAgICAgICAgIDwvU2ltcGxlRGF0YT4NCiAgICAgICAgICAgICAgPFNpbXBsZURhdGEgVW5pcXVlSUQ9IlJpY2hUZXh0IiBWZXJzaW9uPSIwIiBVc2VyRWRpdGFibGU9IkZhbHNlIiBXaWRlQ29udHJvbD0iRmFsc2UiPg0KICAgICAgICAgICAgICAgIDxUZXh0IC8+DQogICAgICAgICAgICAgIDwvU2ltcGxlRGF0YT4NCiAgICAgICAgICAgICAgPENoaWxkcmVuIC8+DQogICAgICAgICAgICA8L1NsaWRlPg0KICAgICAgICAgIDwvQ2hpbGRyZW4+DQogICAgICAgIDwvU2xpZGU+DQogICAgICA8L1NsaWRlcz4NCiAgICAgIDxNZWRpYURpY3Rpb25hcnkgLz4NCiAgICA8L0d1aWRlZEhlbHA+DQogIDwvTmFtZXNwYWNlPg0KPC9Tb3VyY2VGaWxlPg==',
+  "ActivityAssets.laz": 'UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==',
+  "___ProjectTitle": '77u/UHJvamVjdA0K',
+  "___CopyrightYear": 'MjAxOA==',
+};
+
+/* ============================================================
+   反向：Python／積木 → EV3（.ev3）
+   路線：積木 → Python（既有管線）→ IR → .ev3p XML → .ev3 zip
+   ============================================================ */
+
+/* ---------- Python AST → IR ---------- */
+function pyToIR(code, ctx) {
+  const prog = parsePyProgram(code);
+  const defs = new Map();
+  let startNames = [];
+  for (const node of prog) {
+    if (node.t === 'def' && !/^_/.test(node.name)) defs.set(node.name, node);
+    if (node.t === 'expr') {
+      const m = node.src.match(/^runloop\.run\(([\s\S]*)\)$/);
+      if (m) startNames = m[1].split(',').map(s => s.trim().replace(/\(\)$/, '')).filter(Boolean);
+    }
+  }
+  const mainNames = startNames.length ? startNames : [...defs.keys()].slice(0, 1);
+  const progs = [];   // [{name, ir}]
+
+  function exprIR(node) {
+    if (!node) return { k: 'num', v: 0 };
+    const call = node;
+    switch (node.t) {
+      case 'num': return { k: 'num', v: Number(node.v) || 0 };
+      case 'name': return { k: 'var', name: node.v };
+      case 'neg': return { k: 'bin', op: '-', l: { k: 'num', v: 0 }, r: exprIR(node.e) };
+      case 'bin': return { k: 'bin', op: node.op, l: exprIR(node.l), r: exprIR(node.r) };
+      case 'cmp': return { k: 'cmp', op: node.op, l: exprIR(node.l), r: exprIR(node.r) };
+      case 'bool': return { k: node.op, l: exprIR(node.l), r: exprIR(node.r) };
+      case 'not': return { k: 'not', e: exprIR(node.e) };
+      case 'call': {
+        const fn = fnameOfNode(node.fn);
+        if (fn === 'color_sensor.reflection') return { k: 'sensor', what: 'refl', port: portOfArg(node.args[0]) };
+        if (fn === 'color_sensor.color') return { k: 'sensor', what: 'color', port: portOfArg(node.args[0]) };
+        if (fn === 'distance_sensor.distance') return { k: 'sensor', what: 'distance_mm', port: portOfArg(node.args[0]) };
+        if (fn === 'force_sensor.pressed') return { k: 'sensor', what: 'touch', port: portOfArg(node.args[0]) };
+        if (fn === 'motor.relative_position') return { k: 'sensor', what: 'rotation', port: portOfArg(node.args[0]) };
+        if (fn === 'abs') return { k: 'abs', e: exprIR(node.args[0]) };
+        if (fn === 'int' || fn === 'float' || fn === '_duty' || fn === 'str') return exprIR(node.args[0]);
+        if (fn === 'round') return exprIR(node.args[0]);
+        ctx.warn(tr('EV3 沒有對應的運算式：{0}（已用 0 代替）', fn || '?'));
+        return { k: 'num', v: 0 };
+      }
+      default: return { k: 'num', v: 0 };
+    }
+  }
+  function fnameOfNode(fn) {
+    if (!fn) return null;
+    if (fn.t === 'name') return fn.v;
+    if (fn.t === 'attr') { const b = fnameOfNode(fn.obj); return b ? b + '.' + fn.name : fn.name; }
+    return null;
+  }
+  function portOfArg(a) {
+    if (a && a.t === 'attr') return a.name;
+    return 'A';
+  }
+
+  function stmtsToIR(nodes) {
+    const out = [];
+    for (const n of nodes) {
+      if (n.t === 'expr') {
+        let src = n.src.trim();
+        let m;
+        if ((m = src.match(/^motor\.set_duty_cycle\(\s*port\.([A-F])\s*,\s*([\s\S]+)\)$/))) {
+          out.push({ k: 'motor_power', port: m[1], power: exprIR(parsePyExpr(m[2])) });
+        } else if ((m = src.match(/^motor\.stop\(\s*port\.([A-F])/))) {
+          out.push({ k: 'motor_stop', port: m[1] });
+        } else if ((m = src.match(/^motor\.reset_relative_position\(\s*port\.([A-F])/))) {
+          out.push({ k: 'rotation_reset', port: m[1] });
+        } else if ((m = src.match(/^motor_pair\.move_tank\([^,]+,\s*([\s\S]+)\)$/))) {
+          const args = splitArgs(m[1]);
+          out.push({ k: 'move_tank', left: Number(unscale10Num(parsePyExpr(args[0]))), right: Number(unscale10Num(parsePyExpr(args[1]))) });
+        } else if (/^motor_pair\.stop\(/.test(src)) {
+          out.push({ k: 'move_stop' });
+        } else if (/^motor_pair\.pair\(/.test(src)) {
+          /* 配對在 EV3 用 MoveTank 直接表示，略過 */
+        } else if ((m = src.match(/^light_matrix\.write\(([\s\S]+)\)$/))) {
+          const a = parsePyExpr(m[1]);
+          out.push({ k: 'display', text: a.t === 'str' ? a.v : '' });
+        } else if ((m = src.match(/^runloop\.sleep_ms\(([\s\S]+)\)$/))) {
+          out.push({ k: 'wait_ms', ms: exprIR(parsePyExpr(m[1])) });
+        } else if (defs.has((src.match(/^([A-Za-z_][\w]*)\s*\(/) || [])[1])) {
+          // 呼叫自訂積木（有無 await 都算）
+          const name = src.match(/^([A-Za-z_][\w]*)\s*\(/)[1];
+          const inner = src.slice(src.indexOf('(') + 1, src.lastIndexOf(')')).trim();
+          if (inner) ctx.warn(tr('EV3 的自訂積木不支援參數：{0}（參數已略過）', name));
+          out.push({ k: 'call', name });
+        } else if ((m = src.match(/^(?:await\s+)?([A-Za-z_][\w]*)\s*\((.*)\)$/))) {
+          const name = m[1], args = m[2].trim();
+          if (defs.has(name)) {
+            if (args) ctx.warn(tr('EV3 的自訂積木不支援參數：{0}（參數已略過）', name));
+            out.push({ k: 'call', name });
+          } else if ((m = null) || /^motor\.run_for_degrees\(/.test(src.replace(/^await\s+/, ''))) {
+            const inner = src.replace(/^await\s+/, '');
+            const mm = inner.match(/^motor\.run_for_degrees\(\s*port\.([A-F])\s*,\s*([\s\S]+)\)$/);
+            if (mm) {
+              const a = splitArgs(mm[2]);
+              out.push({ k: 'motor_degrees', port: mm[1], degrees: exprIR(parsePyExpr(a[0])), speed: { k: 'num', v: 50 } });
+            } else out.push({ k: 'unsupported', what: inner.slice(0, 40) });
+          } else if (/^motor\.run_for_time\(/.test(src.replace(/^await\s+/, ''))) {
+            const inner = src.replace(/^await\s+/, '');
+            const mm = inner.match(/^motor\.run_for_time\(\s*port\.([A-F])\s*,\s*([\s\S]+)\)$/);
+            const a = mm ? splitArgs(mm[2]) : [];
+            out.push({ k: 'motor_time', port: mm ? mm[1] : 'A', ms: a[0] ? exprIR(parsePyExpr(a[0])) : { k: 'num', v: 1000 }, speed: { k: 'num', v: 50 } });
+          } else {
+            ctx.warn(tr('EV3 沒有對應的陳述式：{0}（已略過）', inner.slice(0, 40)));
+            out.push({ k: 'unsupported', what: inner.slice(0, 40) });
+          }
+        } else {
+          ctx.warn(tr('EV3 沒有對應的陳述式：{0}（已略過）', src.slice(0, 40)));
+          out.push({ k: 'unsupported', what: src.slice(0, 40) });
+        }
+        continue;
+      }
+      if (n.t === 'assign') {
+        out.push({ k: 'assign', name: n.name, value: exprIR(parsePyExpr(n.value)) });
+        continue;
+      }
+      if (n.t === 'while') {
+        const m = n.cond.trim().match(/^not\s*\(?([\s\S]+?)\)?$/);
+        const cond = m ? exprIR(parsePyExpr(m[1])) : null;
+        const body = stmtsToIR(n.body);
+        if (/^True$/.test(n.cond.trim())) out.push({ k: 'loop_forever', body });
+        else if (cond) out.push({ k: 'wait_until', cond, body });
+        continue;
+      }
+      if (n.t === 'for') {
+        const m = n.iter.match(/^range\(\s*(.+?)\s*\)$/);
+        out.push({ k: 'loop_n', count: m ? (Number(m[1]) || 0) : 0, body: stmtsToIR(n.body) });
+        continue;
+      }
+      if (n.t === 'if') {
+        ctx.warn(tr('EV3 的「如果」積木要接兩條線，轉換器還沒寫，已展開成順序執行'));
+        out.push(...stmtsToIR(n.branches[0].body));
+        if (n.orelse) out.push(...stmtsToIR(n.orelse));
+        continue;
+      }
+    }
+    return out;
+  }
+  function splitArgs(s) {
+    const out = [];
+    let depth = 0, cur = '', inStr = null;
+    for (const c of s) {
+      if (inStr) { cur += c; if (c === inStr) inStr = null; continue; }
+      if (c === '"' || c === "'") { inStr = c; cur += c; continue; }
+      if ('([{'.includes(c)) depth++;
+      if (')]}'.includes(c)) depth--;
+      if (c === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+      cur += c;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+  function unscale10Num(e) {
+    if (e && e.k === 'bin' && e.op === '*' && Number(e.r.v) === 10) return e.l.v;
+    if (e && e.k === 'bin' && e.op === '/' && Number(e.r.v) === 10) return Number(e.l.v) * 100;
+    return e && e.v !== undefined ? e.v : 0;
+  }
+
+  for (const [name, def] of defs) {
+    progs.push({ name: mainNames.includes(name) ? mainNames[0] : name, isMain: mainNames.includes(name), ir: stmtsToIR(def.body) });
+  }
+  if (!progs.length) { ctx.warn(tr('找不到任何 async def，EV3 專案會是空的')); progs.push({ name: 'Program', isMain: true, ir: [] }); }
+  // 主程式排第一
+  progs.sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0));
+  return progs;
+}
+
+/* ---------- IR → 完整 .ev3 ---------- */
+async function buildEv3({ name, source }) {
+  const ctx = { warn: () => {} };
+  const warnings = [];
+  ctx.warn = m => { if (!warnings.includes(m)) warnings.push(m); };
+  const progs = pyToIR(source, ctx);
+
+  const dec = b64 => {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  };
+  const enc = new TextEncoder();
+
+  const files = [];
+  const progNames = [];
+  for (const p of progs) {
+    const safe = (p.isMain ? (name || 'Program') : p.name).replace(/[\\/:*?"<>|]/g, '_');
+    let fname = safe.replace(/\.ev3p$/i, '') + '.ev3p';
+    let k = 2;
+    while (progNames.includes(fname)) fname = safe + '_' + (k++) + '.ev3p';
+    progNames.push(fname);
+    files.push({ name: fname, data: enc.encode(irToEv3Xml(p.ir)) });
+  }
+
+  // Project.lvprojx：沿用官方骨架，換掉程式清單
+  let proj = new TextDecoder().decode(dec(EV3_TEMPLATE['Project.lvprojx']));
+  const refLine = proj.match(/[ \t]*<SourceFileReference[^>]*\.ev3p[^>]*\/>\r?\n/);
+  proj = proj.replace(/[ \t]*<SourceFileReference[^>]*\.ev3p[^>]*\/>\r?\n/g, '');
+  const anchor = proj.indexOf('<DefinitionReference');
+  const lines = progNames.map(n =>
+    '                <SourceFileReference StoragePath="' + n + '" RelativeStoragePath="' + n +
+    '" OverridingDocumentTypeIdentifier="X3VIDocument" DocumentTypeIdentifier="NationalInstruments.LabVIEW.VI.Modeling.VirtualInstrument" Name="\\' +
+    n.replace(/\./g, '\\.') + '" />\n').join('');
+  proj = proj.slice(0, anchor) + lines + '                ' + proj.slice(anchor);
+
+  const out = [
+    { name: 'Project.lvprojx', data: enc.encode(proj) },
+    { name: 'Activity.x3a', data: dec(EV3_TEMPLATE['Activity.x3a']) },
+    { name: 'ActivityAssets.laz', data: dec(EV3_TEMPLATE['ActivityAssets.laz']) },
+    { name: '___ProjectTitle', data: dec(EV3_TEMPLATE['___ProjectTitle']) },
+    { name: '___CopyrightYear', data: dec(EV3_TEMPLATE['___CopyrightYear']) },
+    ...files
+  ];
+  return { zip: await makeZip(out), warnings, programs: progNames };
 }
 
 /*==CORE-END==*/
@@ -3250,6 +3522,8 @@ function applyLang() {
   if (btnCopyEl && !/✓/.test(btnCopyEl.textContent)) btnCopyEl.textContent = T.btnCopy;
   const btnPyEl = document.getElementById('btnPy');
   if (btnPyEl) btnPyEl.textContent = tr('下載 .py');
+  const btnEv3El = document.getElementById('btnEv3');
+  if (btnEv3El) btnEv3El.textContent = tr('下載 .ev3');
   // 對照表
   const tbl = document.getElementById('helpTable');
   if (tbl) {
@@ -3281,7 +3555,7 @@ try {
 const $ = s => document.querySelector(s);
 const dropEl = $('#drop'), fileEl = $('#file'), filebox = $('#filebox');
 const outEl = $('#out'), statEl = $('#stat'), warnBox = $('#warnBox'), warnList = $('#warnList');
-const chipWarn = $('#chipWarn'), btnPy = $('#btnPy'), btnLlsp3 = $('#btnLlsp3'), btnCopy = $('#btnCopy');
+const chipWarn = $('#chipWarn'), btnPy = $('#btnPy'), btnLlsp3 = $('#btnLlsp3'), btnCopy = $('#btnCopy'), btnEv3 = $('#btnEv3');
 
 let state = null; // {fileName, llsp3, result}
 
@@ -3409,6 +3683,7 @@ function setButtons(dir) {
   btnPy.disabled = dir === 'blocks';
   btnCopy.disabled = dir === 'blocks';
   btnLlsp3.disabled = false;
+  if (btnEv3) btnEv3.disabled = false;
   btnLlsp3.classList.add('pri');
   btnPy.textContent = tr('下載 .py');
 }
@@ -3461,6 +3736,22 @@ btnLlsp3.addEventListener('click', async () => {
     download(baseName() + '-python.llsp3', bytes);
   }
 });
+if (btnEv3) btnEv3.addEventListener('click', async () => {
+  if (!state) return;
+  try {
+    const src = state.result.code || '';
+    const built = await buildEv3({ name: baseName(), source: src });
+    download(baseName() + '.ev3', built.zip);
+    if (built.warnings && built.warnings.length) {
+      warnBox.classList.add('on');
+      warnList.innerHTML = built.warnings.map(w => '<li>' + String(w).replace(/</g, '&lt;') + '</li>').join('');
+    }
+  } catch (e) {
+    console.error(e);
+    statEl.textContent = tr('轉換失敗：{0}', String(e.message || e));
+  }
+});
+
 btnCopy.addEventListener('click', async () => {
   if (!state) return;
   await navigator.clipboard.writeText(state.result.code);
