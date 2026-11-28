@@ -61,6 +61,17 @@ semantics as Word Blocks.
 - Unsupported blocks/statements leave a `# ⚠ unsupported` comment in place and are listed in
   the on-page reminder list — nothing is dropped silently.
 
+### Why converted loops get an extra `await runloop.sleep_ms(10)`
+
+Word Blocks loops yield to the VM on every iteration; Python does not. Awaiting a coroutine that
+never awaits anything inside (a custom block that only writes motor power, for example) does **not**
+hand control back — the hub is hogged, the program cannot be stopped and it looks frozen. The
+converter therefore appends `await runloop.sleep_ms(10)` to any loop whose body cannot yield, and
+clamps motor power to ±100 (`_duty()`) the same way Word Blocks does.
+
+Verified with a fake SPIKE API harness (`asyncio` + simulated motors/sensors): the fixed output
+completes in 3.48 s of simulated time with power inside range, while the old output never terminates.
+
 ## Known limitations
 
 - "Move for X cm" needs wheel-circumference conversion; the default assumes a 56 mm wheel — adjust it yourself.
@@ -135,6 +146,16 @@ LEGO SPIKE App 的 `.llsp3` 專案 ⇄ SPIKE 3 MicroPython **雙向轉換器**�
 - **往返測試**：積木 → Python → 積木 → Python，輸出**逐行完全相同**（用 `Convert From EV3-2` 專案，278 個積木、11 個自訂積木）。
 - 產出的 `.llsp3`：zip CRC 正常、manifest 鍵集與官方產物相同、Python 模式程式碼通過 `ast.parse`。
 - 未支援的積木／陳述式會標 `# ⚠ 未支援` 並列在「轉換提醒」，不會被默默吃掉。
+
+### 為什麼轉出來的迴圈會多一行 `await runloop.sleep_ms(10)`
+
+積木的迴圈每圈都會讓出給 VM，Python 不會。`await` 一個內部完全沒有 await 的自訂積木
+（例如只寫馬達功率的積木）**不會**把控制權交回去 —— Hub 被吃住、程式停不下來，看起來就是卡死。
+所以轉換器會在「本體沒有任何會讓出動作」的迴圈尾端補 `await runloop.sleep_ms(10)`，
+馬達功率也照積木的規則裁到 ±100（`_duty()`）。
+
+用假的 SPIKE API（`asyncio` ＋ 模擬馬達／感測器）實測：修好的輸出在模擬時間 3.48 秒跑完、
+功率都在範圍內；修之前的輸出則是永遠跑不完。
 
 ## 已知限制
 

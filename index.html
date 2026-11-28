@@ -218,6 +218,7 @@ const I18N_EN = {
   '無擴充': 'no extensions',
   '{0} 個提醒': '{0} reminder(s)',
   '全部積木都轉過去了': 'Everything converted',
+  '{0} 個迴圈裡沒有任何會讓出的動作，已自動補 await runloop.sleep_ms(10)（不補的話 Hub 會被吃住、程式停不下來）': '{0} loop(s) had nothing that yields, so `await runloop.sleep_ms(10)` was added (without it the hub gets hogged and the program cannot be stopped)',
   '已複製 ✓': 'Copied ✓',
   '複製程式碼': 'Copy code',
   '下載 .py': 'Download .py',
@@ -495,6 +496,7 @@ class Gen {
     this.pair = ['port.A', 'port.B'];
     this.pairKnown = false;
     this.unsupported = new Map();
+    this.autoYield = 0;
     this.stats = { scripts: 0, procs: 0, blocks: 0, supported: 0 };
     this.varInit = [];   // [{py, value}]
     for (const t of this.targets) {
@@ -616,8 +618,18 @@ class Gen {
         used.add(pn);
         a.pyName = pn;
       }
-      this.procs[proccode] = { pyName, args, ids, blockId: def.id, def };
+      this.procs[proccode] = { pyName, args, ids, blockId: def.id, def, yields: false };
       this.stats.procs++;
+    }
+
+    // 呼叫鏈分析：哪些自訂積木「內部真的會讓出」（修復迴圈只 await 空積木導致 Hub 卡死）
+    for (let pass = 0; pass < 6; pass++) {
+      let changed = false;
+      for (const info of Object.values(this.procs)) {
+        if (info.yields) continue;
+        if (this.chainYields(info.def.next)) { info.yields = true; changed = true; }
+      }
+      if (!changed) break;
     }
 
     const defsOut = [];
@@ -721,6 +733,8 @@ class Gen {
       bodyOut
     ).join('\n').replace(/\n{3,}/g, '\n\n') + '\n';
 
+    if (this.autoYield) this.warn(tr('{0} 個迴圈裡沒有任何會讓出的動作，已自動補 await runloop.sleep_ms(10)（不補的話 Hub 會被吃住、程式停不下來）', this.autoYield));
+
     // 未支援統計
     if (this.unsupported.size) {
       for (const [op, n] of this.unsupported) this.warn(tr('未支援積木 {0}（{1} 個），已在原位置留下註解', op, n));
@@ -730,6 +744,44 @@ class Gen {
   }
 
   isHat(op) { return /^flipperevents_when/.test(op); }
+
+  /* --- 「會不會真正讓出」分析 ---
+     積木的迴圈每圈自動讓出；Python 只有 sleep / 會等硬體的 API 才真的讓出。
+     只 await 一個內部沒有任何 await 的自訂積木 ⇒ 完全沒讓出 ⇒ Hub 被吃住（程式停不下來）。 */
+  blockingOpcode(op) {
+    return [
+      'control_wait', 'control_wait_until', 'control_repeat', 'control_repeat_until', 'control_forever',
+      'flippermotor_motorTurnForDirection', 'flippermotor_motorGoDirectionToPosition',
+      'flippermoremotor_motorGoToRelativePosition', 'flippermoremotor_motorTurnForSpeed',
+      'flippermove_move'
+    ].includes(op);
+  }
+
+  stmtYields(b) {
+    if (!b) return false;
+    if (this.blockingOpcode(b.opcode)) return true;
+    if (b.opcode === 'procedures_call') {
+      const info = this.procs[(b.mutation || {}).proccode];
+      if (info && info.yields) return true;
+    }
+    for (const k of ['SUBSTACK', 'SUBSTACK2']) {
+      const inp = b.inputs && b.inputs[k];
+      const r = inp ? this.readInput(inp) : null;
+      if (r && r.kind === 'block' && this.chainYields(r.id)) return true;
+    }
+    return false;
+  }
+
+  chainYields(id) {
+    let cur = id, guard = 0;
+    while (cur && guard++ < 5000) {
+      const b = this.blk(cur);
+      if (!b) return false;
+      if (this.stmtYields(b)) return true;
+      cur = b.next;
+    }
+    return false;
+  }
 
   hatTrigger(hat) {
     // 盡力而為：能讀到條件的就轉成 lambda 條件
@@ -776,6 +828,12 @@ class Gen {
       out.push('');
       out.push('def _speed_of(p):');
       out.push('    return _speeds.get(p, 1000)' + tr('  # 沒設定過就當 100 %'));
+    }
+    if (this.helpers.has('duty')) {
+      out.push('');
+      out.push(tr('# ---- 轉換輔助：功率裁到 ±100（Word Blocks 的功率也是這個範圍） ----'));
+      out.push('def _duty(v):');
+      out.push('    return max(-100, min(100, int(v)))');
     }
     if (this.helpers.has('accel')) {
       out.push('');
@@ -857,18 +915,23 @@ class Gen {
       case 'control_repeat_until': {
         const cond = expr(b.inputs.CONDITION);
         const body = this.substack(b, 'SUBSTACK', depth + 1);
-        if (!this.hasAwait(body)) body.push(this.indent(depth + 1) + 'await runloop.sleep_ms(1)');
+        const stackId = (b.inputs.SUBSTACK && !Array.isArray(b.inputs.SUBSTACK[1])) ? b.inputs.SUBSTACK[1] : null;
+        if (!this.chainYields(stackId)) { body.push(this.indent(depth + 1) + 'await runloop.sleep_ms(10)'); this.autoYield++; }
         this.use('runloop');
         return [pad + 'while not (' + cond + '):', ...this.ensureBody(body, depth + 1)];
       }
       case 'control_repeat': {
         const n = expr(b.inputs.TIMES);
         const body = this.substack(b, 'SUBSTACK', depth + 1);
+        const stackId = (b.inputs.SUBSTACK && !Array.isArray(b.inputs.SUBSTACK[1])) ? b.inputs.SUBSTACK[1] : null;
+        if (!this.chainYields(stackId)) { body.push(this.indent(depth + 1) + 'await runloop.sleep_ms(10)'); this.autoYield++; }
+        this.use('runloop');
         return [pad + 'for _ in range(int(' + n + ')):', ...this.ensureBody(body, depth + 1)];
       }
       case 'control_forever': {
         const body = this.substack(b, 'SUBSTACK', depth + 1);
-        if (!this.hasAwait(body)) body.push(this.indent(depth + 1) + 'await runloop.sleep_ms(1)');
+        const stackId = (b.inputs.SUBSTACK && !Array.isArray(b.inputs.SUBSTACK[1])) ? b.inputs.SUBSTACK[1] : null;
+        if (!this.chainYields(stackId)) { body.push(this.indent(depth + 1) + 'await runloop.sleep_ms(10)'); this.autoYield++; }
         this.use('runloop');
         return [pad + 'while True:', ...this.ensureBody(body, depth + 1)];
       }
@@ -973,9 +1036,10 @@ class Gen {
       /* ---- 更多馬達（flippermoremotor） ---- */
       case 'flippermoremotor_motorStartPower': {
         this.use('motor');
+        this.helpers.add('duty');
         const ports = this.portsOf(this.selector(b.inputs.PORT), ['port.A']);
         const pw = expr(b.inputs.POWER);
-        return ports.map((p, i) => pad + 'motor.set_duty_cycle(' + p + ', ' + (ports.length > 1 ? 'int(' + pw + ')' : 'int(' + pw + ')') + ')');
+        return ports.map(p => pad + 'motor.set_duty_cycle(' + p + ', _duty(' + pw + '))');
       }
       case 'flippermoremotor_motorGoToRelativePosition': {
         this.use('motor');
@@ -1034,10 +1098,11 @@ class Gen {
         this.use('motor_pair'); this.use('motor');
         if (!this.pairKnown) this.warn(tr('「以左右功率開始移動」前面沒有「設定移動馬達」，已假設底盤是 A / B。'));
         const l = expr(b.inputs.LEFT), r = expr(b.inputs.RIGHT);
+        this.helpers.add('duty');
         return [
           pad + tr('# 以左右功率（%）啟動，右輪反向補正等同 motor_pair 的極性慣例'),
-          pad + 'motor.set_duty_cycle(' + this.pair[0] + ', int(' + l + '))',
-          pad + 'motor.set_duty_cycle(' + this.pair[1] + ', int(-(' + r + ')))'
+          pad + 'motor.set_duty_cycle(' + this.pair[0] + ', _duty(' + l + '))',
+          pad + 'motor.set_duty_cycle(' + this.pair[1] + ', _duty(-(' + r + ')))'
         ];
       }
       case 'flippermove_move': {
@@ -1677,7 +1742,8 @@ class Rev {
     const defs = [];
     let startNames = [];
     for (const node of prog) {
-      if (node.t === 'def') defs.push(node);
+      // 轉換器自己的輔助函式（_duty / _set_speed …）不是使用者的積木，略過
+      if (node.t === 'def') { if (/^_/.test(node.name)) continue; defs.push(node); }
       if (node.t === 'expr') {
         const m = node.src.match(/^runloop\.run\((.*)\)$/);
         if (m) startNames = m[1].split(',').map(s => s.trim().replace(/\(\)$/, '')).filter(Boolean);
@@ -1748,6 +1814,17 @@ class Rev {
   }
 
   /* --- 陳述式 → 積木 id 陣列 --- */
+  // 去掉迴圈尾端「轉換器自動補的」sleep_ms（讓往返結果一致）
+  stripAutoYield(nodes) {
+    if (!nodes.length) return nodes;
+    const last = nodes[nodes.length - 1];
+    if (last && last.t === 'expr' && /^runloop\.sleep_ms\(\s*(\d+)\s*\)$/.test(last.src.trim())) {
+      const ms = Number(last.src.trim().match(/\d+/)[0]);
+      if (ms <= 20) return nodes.slice(0, -1);
+    }
+    return nodes;
+  }
+
   emitBlockList(nodes, parent, depth) {
     const prevDepth = this.curDepth;
     this.curDepth = depth;
@@ -1832,6 +1909,7 @@ class Rev {
       return id;
     }
     // while not (cond): await runloop.sleep_ms(...) → 等待直到
+    const stripped = this.stripAutoYield(body);
     const onlySleep = body.length === 1 && body[0].t === 'expr' && /^runloop\.sleep_ms\(/.test(body[0].src);
     const m = node.cond.trim().match(/^not\s*\(?(.+?)\)?$/);
     const cond = m ? m[1] : 'not (' + node.cond + ')';
@@ -1842,7 +1920,7 @@ class Rev {
     }
     const id = this.B('control_repeat_until', { inputs: { CONDITION: this.condInput(cond) } });
     this.pushPreview(0, tr('重複直到 {0}', this.textOf(cond)));
-    const c = this.chain(this.emitBlockList(body, id, (this.curDepth || 0) + 1), id);
+    const c = this.chain(this.emitBlockList(stripped, id, (this.curDepth || 0) + 1), id);
     if (c) this.blocks[id].inputs.SUBSTACK = [2, c];
     this.warn(tr('「while not …」轉成「重複直到」：迴圈內的 sleep 已被忽略（積木版本每圈會自動讓出）'));
     return id;
@@ -1853,7 +1931,7 @@ class Rev {
     if (!m) { this.bad('for'); return null; }
     const id = this.B('control_repeat', { inputs: { TIMES: this.valueInput(m[1]) } });
     this.pushPreview(0, tr('重複 {0} 次', m[1]));
-    const c = this.chain(this.emitBlockList(node.body, id, (this.curDepth || 0) + 1), id);
+    const c = this.chain(this.emitBlockList(this.stripAutoYield(node.body), id, (this.curDepth || 0) + 1), id);
     if (c) this.blocks[id].inputs.SUBSTACK = [2, c];
     return id;
   }
@@ -2111,6 +2189,10 @@ class Rev {
 
   valueInputSrc(node) {
     if (!node) return this.inNum(0);
+    // 拆掉純包裝的呼叫：_duty(x) / int(x) / str(x)
+    if (node.t === 'call' && ['_duty', 'int', 'float', 'str'].includes(this.fnameOf(node.fn)) && node.args[0]) {
+      return this.valueInputSrc(node.args[0]);
+    }
     if (node.t === 'num') {
       const n = String(node.v);
       return /^-?\d+(\.\d+)?$/.test(n) ? this.inNum(n) : this.inNum(0);
@@ -2278,7 +2360,7 @@ class Rev {
         return this.B('operator_mathop', { fields: { OPERATOR: ['abs', null] }, inputs: { NUM: this.valueInputSrc(node.args[0]) } });
       case 'round':
         return this.B('operator_round', { inputs: { NUM: this.valueInputSrc(node.args[0]) } });
-      case 'int': case 'float': case 'str':
+      case 'int': case 'float': case 'str': case '_duty':
         return this.exprBlock(node.args[0]);
       case 'len':
         return this.B('operator_length', { inputs: { STRING: this.valueInputSrc(node.args[0]) } });
